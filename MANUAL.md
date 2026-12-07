@@ -1,42 +1,161 @@
-# TextureLab Operating Manual
+# TextureLab Operating Manual (v3.5)
 
-Welcome to TextureLab, a complete software solution for 3D pavement surface analysis.
+TextureLab describes the texture of pavement surfaces measured with a 3dT laser scanner (LAZ files).
+Since v3.2 the work is split in two:
 
-## Overview
-TextureLab allows you to process 3D pavement scans (CSV, LAS, LAZ), filter outliers, remove macroscopic inclinations, and calculate standard 1D and 3D texture parameters (like MPD, Ra, Rq, Sdr, etc.). It also provides powerful batch comparison tools, allowing you to cluster surfaces with PCA, compute Power Spectral Density (PSD), and plot Abbott-Firestone bearing area curves.
+| Where | What | Tool |
+|---|---|---|
+| **Server** | computes every descriptor, once, for a whole batch of LAZ files | `pipeline/servidor.sh` (runs `pipeline/texturelab_batch.py`) |
+| **PC** | opens the finished project and draws it; nothing is recomputed | viewer `TextureLab/app.py` (Streamlit, EN/DE/PT) |
 
-## Basic Workflow
+The current calculation core is **3.5.0** and the current results are `dados/Resultados_v3.5`
+(80/80 files). The method behind each parameter is in the white paper
+([EN](docs/WHITE_PAPER_EN.md) · [PT](docs/WHITE_PAPER_PT.md)).
 
-### 1. Starting an Analysis
-- **Data Import**: Click "Browse files" or drag-and-drop your `.csv`, `.las`, or `.laz` files into the sidebar.
-- **Physical Grid Config**: 
-  - Ensure the physical grid sizes ($dx$, $dy$) are correct (usually 1.0mm or 0.1mm depending on your scanner).
-  - Select the measurement unit (mm or µm).
-- **Pre-processing Options**:
-  - **Plane Removal**: Crucial for removing macroscopic slopes. Select "plane" or "polynomial" to flatten the pavement surface.
-  - **Outlier Filtering**: Use Hampel or Median filters to eliminate sensor spikes and anomalies.
-  - **Missing Values**: Toggle gap interpolation if your scanner produced missing `NaN` values.
-  - **Band Filtering**: Use IIR or FFT to filter out specific wavelengths (e.g., isolating macrotexture from megatexture).
-- Click **"Run Analysis"** to process the data.
+---
 
-### 2. Single File Review
-Once processed, you can view the resulting data for the first file:
-- **Surface View**: Toggle between a 2D Heatmap or a realistic 3D Surface map.
-- **Display Parameters**: Use the filter toggles to view just 1D profile parameters, 3D surface parameters, or customize your selection.
-- **Export**: Export the single-file parameter table to CSV, Excel, or JSON.
+## 1. Compute on the server
 
-### 3. Batch Comparison
-If you uploaded multiple files, scroll down to the **Batch Comparison** section:
-- **Key Metrics Comparison**: View a consolidated table of all calculated parameters. The backend automatically calculates *everything* by default. Use the "Display Parameters" filter to clean up the screen.
-- **Batch Export**: Click "Batch CSV" or "Export Excel" to download the full parameter matrix for all files. *Note: The export will always include all parameters regardless of your UI display filters.*
-- **Charts**:
-  - **PCA**: Automatically clusters your pavement samples based on their mathematical parameters.
-  - **PSD (Power Spectral Density)**: Displays the frequency domain of your surface roughness. You can toggle logarithmic Y-axes and change the grouping layout.
-  - **Abbott-Firestone**: Displays the material ratio curves (bearing area).
-  - **3D Surfaces Gallery**: Compares realistic 1:1 true-scale 3D models of all your samples side-by-side.
-- **Vector Figure Export (.zip)**: At the very bottom, click the "Generate Vector Figures" button to download high-quality, vectorized `.svg` images of all active charts for use in articles and presentations.
+Only needed when there are new LAZ files, a new configuration or a new core version.
 
-## Troubleshooting & Tips
-- **Performance**: If processing many files, browser performance may slow down when plotting the interactive 3D graphs.
-- **Units**: Pay attention to the X, Y, and Z units. If your 3D plot looks completely flat, you can increase the "Vertical exaggeration" slider for visual inspection, though it defaults to 1.0 (true physical scale).
-- **Recipes**: You can save your pre-processing configuration using the "YAML" download button and reload it later to ensure consistent batch processing.
+```bash
+cd /data/callai/workspace/tyron/texturelab/pipeline
+git pull
+./servidor.sh iniciar /data/callai/workspace/tyron/dados/LAZ /data/callai/workspace/tyron/dados/Resultados_v3.5
+./servidor.sh status        # progress, RAM/CPU, estimated end, errors
+```
+
+- About 2 min and 1.9 GB per file; a batch of 80 files takes about 40 min with the server free.
+- CPU and RAM are capped (4 cores, 25 GB by default), so other users are not affected.
+  `pausar`, `continuar`, `parar` and `log` control a running batch.
+- Starting again skips files already computed with the **same recipe** (core version + configuration + LAZ).
+  A new core version therefore recomputes everything; use a new output folder per version.
+- At the end the project is also packed as `dados/Resultados_v3.5.tlproj`, which is what the PC downloads.
+
+Options and limits: [pipeline/README.md](pipeline/README.md).
+
+## 2. Get the project on the PC
+
+Install once and update as described in [docs/PC_LOCAL.md](docs/PC_LOCAL.md). In short, in
+`C:\Users\<you>\TextureLab\app`:
+
+| Step | Command |
+|---|---|
+| Update the app | `git pull` |
+| Copy new projects from the server | `tools\baixar_resultados.bat` (needs network/VPN only now) |
+| Open the viewer | `tools\abrir_app.bat` → http://localhost:8502 |
+
+`baixar_resultados` copies only new or changed `.tlproj` packages to `C:\Users\<you>\TextureLab\projetos`.
+After that the viewer works offline.
+
+## 3. Open a project
+
+In the sidebar:
+
+- **Projects on this PC** lists the packages in the local `projetos` folder → *Open selected project*.
+- Alternatively type a results folder or `.tlproj` path, or upload a `.tlproj`.
+- **Language**: EN / DE / PT. Column names and Excel files stay in English.
+
+Check the line under the project name, e.g. `80/80 files ok · core 3.5.0 · format 1`.
+The viewer warns when files failed, when results from different core versions are mixed, or when the
+project is older than the viewer expects (some charts are then missing).
+
+**Filters** (top of the page) restrict every view to chosen road sections, surface courses, MPs, runs or dates.
+
+## 4. Views
+
+### 📋 Summary
+Table of parameters per file and the mean / std per group.
+- *Parameter groups* choose the columns (see section 5).
+- *Group by*: pavement (section + surface course, the 5 MPs of one surface), section, surface course,
+  MP, or section + MP. The four ISO 10844 tracks share the course name "ISO" and are kept apart as
+  "ISO (<section>)".
+- Downloads: full table (CSV) and Excel.
+
+### 🔎 File
+One measurement in detail, in tabs:
+
+| Tab | Content |
+|---|---|
+| Surface | raw preview or SL5-filtered surface, as map or 3D; vertical exaggeration (1× = true scale) |
+| Profiles | chain A profiles (0.5 mm, cleaned and low-passed) with the 100 mm segments; one line at native resolution |
+| Spectrum | ISO 13473-4 third-octave texture spectrum |
+| Abbott / heights | Abbott-Firestone curve with the ISO 13565-2 line and Smr1/Smr2; height PDF |
+| PSD / Hurst | 1D PSD (Welch) and radial 2D PSD with the fitted Hurst slopes |
+| Segments | MPD, MSD and g-factor per 100 mm segment |
+| Wavelets | profile and 2D wavelet spectra, anisotropy |
+| All parameters | every value of the file; the recipe (core, configuration, LAZ) in the expander |
+
+Previews are thinned for drawing; the parameters were computed on the full grid.
+
+### 📊 Compare
+Groups side by side: bar charts (mean ± sd) or box plots of any parameters, third-octave spectra
+per group, and the mean Abbott curve per group for a chosen areal chain (SF, SL5, MICRO), with the
+Sk family table. Click a legend item to hide a curve; double-click to show only that one.
+
+### 🧮 Statistics
+Pearson correlation matrix, scatter plot of two parameters, and PCA on standardised parameters
+(files missing a parameter are left out of the PCA).
+
+### 🖥️ Compute on server
+Read-only: the configuration used, and the status, core version and recipe hash of every file.
+
+## 5. Parameter groups
+
+| Group | Parameters | Standard |
+|---|---|---|
+| Chain A | MPD, MPD std, valid segments | ISO 13473-1:2019 |
+| DIN ISO 10844 | g-factor mean/std, profile Rsk | DIN ISO 10844:2024 Annex B |
+| Profile | Rq, Rsk, Rku, Rk, Rpk, Rvk, Rmr1, Rmr2 (mean per segment) | descriptive |
+| Areal SF / SL5 / MICRO | Sa, Sq, **Ssk**, Ssk_trim05, Ssk_trim2, Ssk_bowley, Sku, Sp, Sv, Sz, Sdq, Sdr, Sk, Spk, Svk, Smr1, Smr2, Vmp, Vmc, Vvc, Vvv, Sal, Str, P50–P95, P90/P70 | ISO 25178-2/-3, ISO 13565-2 (robust skewness and percentiles descriptive) |
+| Hurst / Hurst 2D | H and fractal dimension, micro and macro bands, from the 1D and radial 2D PSD | descriptive |
+| 3D g-factor | g-factor on the SF and SL5 surfaces | descriptive |
+| Wavelets | rms micro/macro, micro fraction, 2D anisotropy | descriptive |
+
+Areal chains: **SF** = S 0.05 mm + F plane; **SL5** = SF + L 5 mm (macrotexture); **MICRO** = L 0.5 mm (provisional).
+
+## 6. Reading the skewness (new in 3.5)
+
+Ssk is the normative value. It is a third moment, so a few very deep valleys or very high peaks can
+decide its sign. Three robust measures sit next to it:
+
+| Field | Meaning |
+|---|---|
+| `Ssk_trim05` | Ssk of the heights between the 0.5 % and 99.5 % percentiles (0.5 % cut from each tail) |
+| `Ssk_trim2` | same with 2 % cut from each tail |
+| `Ssk_bowley` | (Q3 + Q1 − 2·Q2) / (Q3 − Q1), uses only the quartiles |
+
+How to read them:
+
+- All four with the same sign: the bulk of the surface has that skewness (negative = dominated by voids,
+  e.g. SMA; positive = dominated by peaks).
+- Ssk negative but the robust measures positive: the negative Ssk comes from a small fraction of deep
+  valleys, not from the bulk. This is the case of A1_WB (exposed aggregate concrete; SL5_Ssk −0.80 →
+  +0.26 with 0.5 % cut, Bowley +0.18 on MP1) and, more weakly, A1_MALA (mastic asphalt; −0.17 → −0.07 at
+  0.5 % and +0.03 at 2 %, Bowley +0.05 on MP1).
+- Spk and Svk (ISO 13565-2) show the same thing from the Abbott curve: the size of the peak and valley
+  tails outside the core.
+
+Report Ssk as the normative result and use the robust measures to explain it.
+
+## 7. Export
+
+- **In the viewer**: full table (CSV) and Excel from the Summary; spectra and Sk family (CSV) from Compare.
+- **Excel of medians per pavement** (English, with an `All_data` sheet):
+  `python tools/exportar_medianas.py dados/Resultados_v3.5`
+- **Surfaces for the visual simulator**: `python tools/exportar_superficies.py dados/Resultados_v3.5`
+  ([format](docs/FORMATO_SUPERFICIES.md)).
+
+## 8. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| "Projects on this PC" is empty | run `tools\baixar_resultados.bat`; a batch still running is not listed until it ends |
+| `baixar_resultados` cannot connect | network/VPN to the server, or the SSH password |
+| "format N is newer than this app" | `git pull` in the app folder |
+| "results from different core versions mixed" | recompute on the server with the same output folder (skips what is already current) |
+| new fields (e.g. `Ssk_bowley`) missing | the project was computed with an older core; open `Resultados_v3.5` |
+| 3D surface looks flat | raise *Vertical exaggeration* (display only) |
+
+The previous v2.x interactive app (upload and compute in the browser) is kept as `TextureLab/app_legacy.py`
+and is no longer maintained.
