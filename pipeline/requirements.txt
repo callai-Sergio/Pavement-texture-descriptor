@@ -3,4 +3,5 @@ scipy>=1.11
 pandas>=2.0
 laspy[lazrs]>=2.5
 PyWavelets>=1.4
+numba>=0.59                     # poda de Wolf (parâmetros de feature, 3.6.0)
 openpyxl>=3.1                   # tools/exportar_medianas.py (Excel)

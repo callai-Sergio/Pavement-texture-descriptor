@@ -34,7 +34,17 @@ AREAL = [("Ssk", "-", "Skewness (ISO 25178-2)"),
          ("P90", "mm", "90th percentile of heights"), ("P95", "mm", "95th percentile of heights"),
          ("P90_P70", "-", "Ratio P90/P70 (upper tail of the PDF)"),
          ("g3D_pct", "%", "3D g-factor (no standard): DIN ISO 10844 Annex B on 100 mm × full-width patches, "
-                          "0.5 mm cells; mean of the patches. SL5 only (resampling would erase the MICRO texture)")]
+                          "0.5 mm cells; mean of the patches. SL5 only (resampling would erase the MICRO texture)"),
+         # 3.6.0: feature parameters (ISO 25178-2), Wolf pruning at 5 % of Sz; S5p/S5v/S10z and variants SL5 only
+         ("Spd", "1/mm²", "Density of peaks: significant peaks per area (ISO 25178-2, Wolf pruning 5 % of Sz)"),
+         ("Spc", "1/mm", "Arithmetic mean peak curvature -(zxx + zyy)/2 at the significant peaks (ISO 25178-2)"),
+         ("S5p", "mm", "Five-point peak height: mean of the 5 highest significant peaks (ISO 25178-2)"),
+         ("S5v", "mm", "Five-point pit depth: mean of the 5 deepest significant pits (ISO 25178-2)"),
+         ("S10z", "mm", "Ten-point height S5p + S5v (ISO 25178-2)"),
+         ("Spd_w01", "1/mm²", "Spd with Wolf pruning 1 % of Sz (robustness check)"),
+         ("Spd_w10", "1/mm²", "Spd with Wolf pruning 10 % of Sz (robustness check)"),
+         ("Spc_w01", "1/mm", "Spc with Wolf pruning 1 % of Sz (robustness check)"),
+         ("Spc_w10", "1/mm", "Spc with Wolf pruning 10 % of Sz (robustness check)")]
 # (coluna no resumo, nome curto, unidade, descrição)
 PROFILE = [("MPD", "MPD", "mm", "Mean Profile Depth (ISO 13473-1)"),
            ("g_factor_media", "g", "%", "g-factor (DIN ISO 10844:2024 Annex B), mean of the 100 mm segments"),
@@ -47,6 +57,13 @@ HURST = [("H_micro", "H micro", "-", "1D Hurst (profile PSD), 0.05–0.5 mm", "p
          ("H_macro", "H macro", "-", "1D Hurst (profile PSD), 0.5–20 mm", "profile"),
          ("H2D_micro", "H micro", "-", "3D Hurst (radial PSD of the SF surface), 0.05–0.5 mm", "3D"),
          ("H2D_macro", "H macro", "-", "3D Hurst (radial PSD of the SF surface), 0.5–20 mm", "3D")]
+# 3.6.0: PSD of the surface top (SF cut at c, z_top = max(z - c, 0); Sun et al. 2025), descriptive
+TOP = [(f"{p}_{k}", f"{p} {k}", u, d.format(cut=c), "top PSD")
+       for p, c in (("TOP", "c = 0.5 Sq"), ("TOP20", "c at Smr = 20 %"))
+       for k, u, d in (("corte_mm", "mm", "Cut height above the mean plane ({cut})"),
+                       ("frac_area", "-", "Area fraction above the cut ({cut})"),
+                       ("rms_micro", "mm", "RMS of z_top, 0.05-0.5 mm, from the radial 2D PSD ({cut})"),
+                       ("rms_macro", "mm", "RMS of z_top, 0.5-5 mm, from the radial 2D PSD ({cut})"))]
 LAMBDA_GRID = np.logspace(np.log10(0.025), np.log10(80.0), 61)          # λ comum para as PSD (mm)
 
 
@@ -118,7 +135,7 @@ def main():
                 continue
             name = f"{ch} | {k.replace('_pct', '').replace('P90_P70', 'P90/P70')} [{u}]"
             cols.append((name, f"{ch}_{k}")); legend.append((name, f"3D {ch}", f"{ch}_{k}", d))
-    for k, short, u, d, kind in HURST:
+    for k, short, u, d, kind in HURST + TOP:
         name = f"{kind} | {short} [{u}]"
         cols.append((name, k)); legend.append((name, kind, k, d))
     present = [(name, c) for name, c in cols if c in s]

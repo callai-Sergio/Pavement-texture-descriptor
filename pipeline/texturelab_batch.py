@@ -26,11 +26,12 @@ Projeto (pasta de saída, lida pelo app sem recalcular; formato em docs/FORMATO_
     resumo_geral.csv, execucao.json
     <trecho>/<arquivo>/resumo.json       parâmetros + "receita" (versão do núcleo + config + LAZ)
                      /cadeiaA_segmentos.csv, espectro_terco_oitava.csv, espectro_por_perfil.csv,
-                     /psd_media.csv, previa.npz, visualizacao.npz
+                     /psd_media.csv, psd_radial.csv, TOP_psd_radial.csv, TOP20_psd_radial.csv,
+                     /previa.npz, visualizacao.npz
     Com --skip-done só são recalculados os arquivos cuja receita mudou (código, configuração ou LAZ).
     Com --zip a pasta também é empacotada em <saída>.tlproj (zip, sem pickle).
 
-Dependências: numpy, scipy, pandas, laspy[lazrs], PyWavelets   (Python >= 3.11)
+Dependências: numpy, scipy, pandas, laspy[lazrs], PyWavelets, numba   (Python >= 3.11)
 
 Cadeias implementadas (todas sobre a grade em mm, eixo maior = sentido da via):
   A  MPD/MSD ................ ISO 13473-1:2019 (medição pontual): faixas 0,5 mm, reamostragem 0,5 mm,
@@ -65,6 +66,13 @@ Cadeias implementadas (todas sobre a grade em mm, eixo maior = sentido da via):
                                       N_is compatível com dx = 11 µm pela Tab. 3)
                                MICRO: sem S digital, F = plano, L = 0,5 mm (largura de banda fora do
                                       padrão da Tab. 1 -> PROVISÓRIO, ver resumo)
+  F  Feature (3.6.0) ......... ISO 25178-2 Spd, Spc, S5p, S5v, S10z: picos (vales) significativos pela poda
+                               de Wolf da árvore de mudança do watershed em 5 % de Sz (= máximos regionais
+                               de dinâmica >= 5 % de Sz, vizinhança de 8). SL5 (+ variantes de Spd e Spc com
+                               poda de 1 % e 10 %, triagem) e MICRO (Spd, Spc). Spc por diferenças centrais.
+  T  PSD do topo (3.6.0) ..... descritivo (Sun et al. 2025): SF nivelada cortada em c, z_topo = max(z − c, 0),
+                               PSD radial como a R; TOP_: c = 0,5·Sq; TOP20_: c onde Smr = 20 %. RMS de
+                               z_topo em 0,05–0,5 e 0,5–5 mm pela soma da PSD 2D.
   Rk  Família Rk/Sk ........... ISO 13565-2 (secante 40 %, reta de mínimos quadrados, triângulos).
   Perfil (segmentos 100 mm) .. Rq, Rsk, Rku, Rk... sobre o perfil 0,5 mm da cadeia A sem passa-baixa
                                — NÃO é ISO 21920 (filtros de perfil não aplicados), uso descritivo.
@@ -97,7 +105,7 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage, signal
 
-VERSION = "3.5.0"
+VERSION = "3.6.0"
 FORMAT_VERSION = 1              # formato do projeto (projeto.json / visualizacao.npz)
 
 _trapz = getattr(np, "trapezoid", None) or np.trapz   # numpy < 2.0
@@ -123,6 +131,14 @@ CFG = {
     "S_L_micro_mm": 0.5,
     "S_acf_threshold": 0.2,
     "S_trim_pct": (0.5, 2.0),       # assimetria aparada: corta p % em cada cauda (descritivo)
+    # parâmetros de feature (ISO 25178-2, 3.6.0): SL5 e MICRO
+    "F_wolf_pct": 5.0,              # poda de Wolf em % de Sz (ISO 25178-3: 5 %)
+    "F_wolf_variants_pct": (1.0, 10.0),   # variantes de robustez de Spd e Spc (só SL5)
+    "F_n_top": 5,                   # S5p / S5v: n picos mais altos / vales mais fundos
+    # PSD do topo (3.6.0, descritivo; Sun et al. 2025): superfície SF
+    "T_cut_sq": 0.5,                # TOP_: corte c = 0,5·Sq acima da média
+    "T20_smr_pct": 20.0,            # TOP20_: corte onde Smr = 20 %
+    "T_bands_mm": {"micro": (0.05, 0.5), "macro": (0.5, 5.0)},   # faixas das RMS de z_topo
     # Hurst / dimensão fractal (descritivo, não normativo)
     "H_nperseg_mm": 90.0,           # segmento de Welch (potência de 2 em amostras)
     "H_bands_mm": {"micro": (0.05, 0.5), "macro": (0.5, 20.0)},   # faixas de comprimento de onda
@@ -148,7 +164,7 @@ NOMINAL_TO = [500, 400, 315, 250, 200, 160, 125, 100, 80, 63, 50, 40, 31.5, 25, 
 
 READ_CHUNK = 5_000_000          # pontos por bloco na leitura do LAZ
 BLOCK_CELLS = 4_000_000         # células por bloco nas estatísticas areais
-BYTES_PER_POINT = 32            # pico estimado de memória por ponto (v2); ver "pico_memoria_processo_gb"
+BYTES_PER_POINT = 40            # pico estimado de memória por ponto (v2: 32; +8 pela poda de Wolf, 3.6.0); ver "pico_memoria_processo_gb"
 BASE_GB = 1.0                   # memória fixa por processo (Python, bibliotecas, buffers)
 
 
@@ -898,10 +914,13 @@ def g_factor_3d(S: np.ndarray, dx: float, cfg: dict) -> dict:
             "g3D_n_trechos": len(gs)}
 
 
-def radial_psd(S: np.ndarray, dx: float, cfg: dict) -> tuple[dict, pd.DataFrame]:
+def radial_psd(S: np.ndarray, dx: float, cfg: dict, bands: dict | None = None) -> tuple[dict, pd.DataFrame]:
     """PSD 2D isotrópica (média radial) por blocos quadrados com janela de Hann 2D e 50 % de sobreposição.
     Normalização: soma(PSD)·df² = variância (unidade mm⁴ = mm² de altura por (1/mm)²). Hurst 3D pela
-    inclinação em log-log: PSD_2D ∝ q^-(2+2H); D = 3 − H."""
+    inclinação em log-log: PSD_2D ∝ q^-(2+2H); D = 3 − H.
+    bands (opcional, 3.6.0): {nome: (λmin, λmax)} -> "rms_<nome>" = sqrt(Σ PSD·df²) sobre os modos com
+    λ = 1/q na faixa, no plano inteiro (meio plano da rfft2 com peso 2 nas colunas que têm par conjugado).
+    Não altera as demais saídas."""
     t = int(min(cfg["R_tile"], 2 ** int(np.floor(np.log2(min(S.shape))))))
     step = t // 2
     w1 = np.hanning(t)
@@ -933,6 +952,17 @@ def radial_psd(S: np.ndarray, dx: float, cfg: dict) -> tuple[dict, pd.DataFrame]
     df = pd.DataFrame({"q_por_mm": qc[good], "lambda_mm": 1.0 / qc[good], "PSD2D_mm4": tot[good] / cnt[good],
                        "n_modos": cnt[good]})
     out = {"R_n_blocos": n, "R_bloco_mm": t * dx}
+    if bands:
+        wgt = np.full(fx.shape, 2.0)
+        wgt[:, 0] = 1.0                                              # fx = 0 não tem par
+        if t % 2 == 0:
+            wgt[:, -1] = 1.0                                         # Nyquist também não
+        with np.errstate(divide="ignore"):
+            lam = 1.0 / q
+        df2 = (1.0 / (t * dx)) ** 2
+        for name, (lmin, lmax) in bands.items():
+            m = (lam >= lmin) & (lam < lmax)
+            out[f"rms_{name}"] = float(np.sqrt((P * wgt * m).sum() * df2))
     for name, (lmin, lmax) in cfg["H_bands_mm"].items():
         m = (df["lambda_mm"] >= lmin) & (df["lambda_mm"] <= lmax) & (df["PSD2D_mm4"] > 0)
         if m.sum() < 5:
@@ -944,6 +974,185 @@ def radial_psd(S: np.ndarray, dx: float, cfg: dict) -> tuple[dict, pd.DataFrame]
         H = (-slope - 2.0) / 2.0
         out.update({f"H2D_{name}": float(H), f"D2D_superficie_{name}": float(3.0 - H),
                     f"H2D_{name}_beta": float(-slope), f"H2D_{name}_R2": float(r2)})
+    return out, df
+
+
+# ======================================================================================
+# Parâmetros de feature (ISO 25178-2, 3.6.0): picos/vales significativos pela poda de Wolf
+# ======================================================================================
+try:                                                  # compilado se houver numba; senão Python puro (só testes)
+    from numba import njit as _njit
+except ImportError:                                   # pragma: no cover
+    def _njit(*a, **k):
+        return (lambda f: f) if not (len(a) == 1 and callable(a[0])) else a[0]
+
+
+@_njit(cache=True)
+def _uf_find(par, i):
+    r = i
+    while par[r] != r:
+        r = par[r]
+    while par[i] != r:                                # compressão de caminho
+        nxt = par[i]
+        par[i] = r
+        i = nxt
+    return r
+
+
+@_njit(cache=True)
+def _peak_dynamics(z, order, ny, nx):
+    """Dinâmica de cada máximo regional de z (grade ny×nx achatada), vizinhança de 8.
+    Varre os pontos do mais alto ao mais baixo (order) unindo componentes (union-find). Quando dois
+    montes se encontram no ponto de sela s, o de pico mais baixo termina: dinâmica = z_pico − z_s.
+    Devolve dyn (−1 onde não é pico; o pico global fica com −1 e é tratado fora) e a posição do pico
+    global. Podar os montes de dinâmica < h, do menor para o maior, é a poda de Wolf da árvore de
+    mudança do watershed (ISO 25178-2): sobram exatamente os picos com dinâmica >= h."""
+    N = ny * nx
+    par = np.full(N, -1, np.int32)
+    top = np.empty(N, np.int32)                       # posto (rank em order) do pico de cada componente
+    dyn = np.full(N, -1.0, np.float32)
+    for k in range(N):
+        i = order[k]
+        par[i] = i
+        top[i] = k
+        y = i // nx
+        x = i - y * nx
+        for dy in range(-1, 2):
+            yy = y + dy
+            if yy < 0 or yy >= ny:
+                continue
+            for dx in range(-1, 2):
+                if dy == 0 and dx == 0:
+                    continue
+                xx = x + dx
+                if xx < 0 or xx >= nx:
+                    continue
+                j = yy * nx + xx
+                if par[j] < 0:
+                    continue
+                ri = _uf_find(par, i)
+                rj = _uf_find(par, j)
+                if ri == rj:
+                    continue
+                if top[ri] < top[rj]:                 # posto menor = pico mais alto (empate: o mais antigo)
+                    hi, lo = ri, rj
+                else:
+                    hi, lo = rj, ri
+                plo = order[top[lo]]
+                if plo != i:                          # monte já existente encontra um mais alto em i (sela)
+                    dyn[plo] = z[plo] - z[i]
+                par[lo] = hi
+    return dyn, order[0]
+
+
+def significant_extrema(S: np.ndarray, h_list) -> tuple[np.ndarray, np.ndarray]:
+    """Posições (índice achatado) e dinâmicas dos máximos regionais de S. O máximo global recebe
+    dinâmica infinita. Os picos significativos para um limiar h são os de dinâmica >= h."""
+    z = np.ascontiguousarray(S, dtype=np.float32).ravel()
+    order = np.argsort(-z, kind="stable").astype(np.int32)
+    dyn, g = _peak_dynamics(z, order, S.shape[0], S.shape[1])
+    del order
+    dyn[g] = np.inf
+    hmin = min(h_list)
+    idx = np.flatnonzero(dyn >= hmin)
+    return idx, dyn[idx].astype(np.float64)
+
+
+def _laplacian_at(S: np.ndarray, idx: np.ndarray, dx: float) -> np.ndarray:
+    """∂²z/∂x² + ∂²z/∂y² por diferenças centrais (3 pontos) nos índices dados; NaN na borda."""
+    r, c = np.divmod(idx, S.shape[1])
+    ok = (r > 0) & (r < S.shape[0] - 1) & (c > 0) & (c < S.shape[1] - 1)
+    lap = np.full(idx.size, np.nan)
+    r, c = r[ok], c[ok]
+    z0 = S[r, c].astype(np.float64)
+    lap[ok] = (S[r, c + 1] + S[r, c - 1] + S[r + 1, c] + S[r - 1, c] - 4.0 * z0) / (dx * dx)
+    return lap
+
+
+def feature_params(S: np.ndarray, dx: float, cfg: dict, pits: bool = True, variants: bool = True) -> dict:
+    """Spd, Spc, S5p, S5v e S10z (ISO 25178-2) com poda de Wolf em F_wolf_pct % de Sz.
+    Picos: máximos regionais (vizinhança de 8) de dinâmica >= limiar; vales: o mesmo em −z.
+    Spd = picos / área avaliada; Spc = média de −½(∂²z/∂x² + ∂²z/∂y²) nos picos; S5p (S5v) = média das
+    alturas dos F_n_top picos mais altos (vales mais fundos) em relação ao plano médio; S10z = S5p + S5v.
+    Variantes de robustez (Spd e Spc) com as podas de F_wolf_variants_pct. Picos perto da borda contam
+    normalmente; Spc só usa picos fora da última linha/coluna (diferenças centrais)."""
+    starts, rows = _row_blocks(S)
+    zmax, zmin, tot, cnt = -np.inf, np.inf, 0.0, 0
+    for a in starts:
+        b = S[a:a + rows]
+        zmax, zmin = max(zmax, float(b.max())), min(zmin, float(b.min()))
+        tot += float(b.sum(dtype=np.float64))
+        cnt += b.size
+    mean, sz = tot / cnt, zmax - zmin
+    area = S.shape[0] * S.shape[1] * dx * dx
+    main = float(cfg["F_wolf_pct"])
+    levels = [main] + ([float(p) for p in cfg["F_wolf_variants_pct"]] if variants else [])
+    hs = {p: p / 100.0 * sz for p in levels}
+    out = {"feat_poda_mm": hs[main]}
+    idx, dyn = significant_extrema(S, list(hs.values()))
+    lap = _laplacian_at(S, idx, dx)
+    heights = S.ravel()[idx].astype(np.float64) - mean
+    for p in levels:
+        sel = dyn >= hs[p]
+        sfx = "" if p == main else f"_w{p:02.0f}"
+        out[f"Spd{sfx}"] = float(sel.sum() / area)
+        curv = -0.5 * lap[sel]
+        curv = curv[np.isfinite(curv)]
+        out[f"Spc{sfx}"] = float(curv.mean()) if curv.size else None
+        if p == main:
+            out["feat_n_picos"] = int(sel.sum())
+        if p == main and pits:
+            top = np.sort(heights[sel])[::-1][: int(cfg["F_n_top"])]
+            out["S5p"] = float(top.mean()) if top.size else None
+    del idx, dyn, lap, heights
+    if pits:
+        neg = np.negative(S, dtype=np.float32)
+        idx, dyn = significant_extrema(neg, [hs[main]])
+        depth = mean + neg.ravel()[idx].astype(np.float64)          # = mean − z (positivo)
+        del neg
+        out["feat_n_vales"] = int(idx.size)
+        bot = np.sort(depth)[::-1][: int(cfg["F_n_top"])]
+        out["S5v"] = float(bot.mean()) if bot.size else None
+        if out.get("S5p") is not None and out["S5v"] is not None:
+            out["S10z"] = out["S5p"] + out["S5v"]
+    return out
+
+
+# ======================================================================================
+# PSD do topo da superfície (3.6.0, descritivo; Sun et al. 2025)
+# ======================================================================================
+def top_psd(SF: np.ndarray, dx: float, cfg: dict, prefix: str, cut: str) -> tuple[dict, pd.DataFrame]:
+    """Corta a superfície SF (nivelada, plano médio z = 0) num plano c acima da média e calcula a PSD
+    radial só do que fica acima: z_topo = max(z − c, 0). cut = "sq": c = T_cut_sq·Sq; cut = "smr":
+    c = altura onde Smr = T20_smr_pct % (fração da área acima de c). Mesma rotina e mesmos bins da
+    psd_radial.csv; RMS de z_topo nas faixas T_bands_mm."""
+    starts, rows = _row_blocks(SF)
+    tot, cnt = 0.0, 0
+    for a in starts:
+        b = SF[a:a + rows]
+        tot += float(b.sum(dtype=np.float64))
+        cnt += b.size
+    mean = tot / cnt
+    if cut == "sq":
+        s2 = 0.0
+        for a in starts:
+            s2 += float(((SF[a:a + rows].astype(np.float64) - mean) ** 2).sum())
+        c = cfg["T_cut_sq"] * np.sqrt(s2 / cnt)
+    else:
+        h = ravel_subsample(SF, 20_000_000).astype(np.float64) - mean
+        c = float(np.percentile(h, 100.0 - cfg["T20_smr_pct"]))
+        del h
+    T = np.empty(SF.shape, dtype=np.float32)
+    above = 0
+    for a in starts:
+        b = SF[a:a + rows].astype(np.float64) - mean - c
+        above += int((b > 0).sum())
+        T[a:a + rows] = np.maximum(b, 0.0)
+    rp, df = radial_psd(T, dx, cfg, bands=cfg["T_bands_mm"])
+    del T
+    out = {f"{prefix}_corte_mm": float(c), f"{prefix}_frac_area": above / cnt}
+    for name in cfg["T_bands_mm"]:
+        out[f"{prefix}_rms_{name}"] = rp.get(f"rms_{name}")
     return out, df
 
 
@@ -986,6 +1195,8 @@ def chain_areal(zbox: list, dx: float, cfg: dict, extras: dict | None = None,
     cy, cx = c.shape[0] // 2, c.shape[1] // 2
     win = c[max(0, cy - 1024): cy + 1024, max(0, cx - 1024): cx + 1024]
     micro.update({f"MICRO_{k}": v for k, v in acf_params(win, dx, cfg["S_acf_threshold"]).items()})
+    v36 = {}                                                           # colunas 3.6.0, gravadas no fim
+    v36.update({f"MICRO_{k}": v for k, v in feature_params(c, dx, cfg, pits=False, variants=False).items()})
     micro["MICRO_status"] = ("PROVISORIO: banda ~0,05–0,5 mm, sem S-filter digital (limite óptico do 3dT "
                              "desconhecido), razão L/S fora da Tab. 1 da ISO 25178-3")
     del c, win, MI
@@ -1002,6 +1213,11 @@ def chain_areal(zbox: list, dx: float, cfg: dict, extras: dict | None = None,
     out.update(rp)
     if tables is not None:
         tables["psd_radial.csv"] = df_rp
+    for pre, cut in (("TOP", "sq"), ("TOP20", "smr")):                 # PSD do topo (3.6.0)
+        tp, df_tp = top_psd(SF[m:-m, m:-m], dx, cfg, pre, cut)
+        v36.update(tp)
+        if tables is not None:
+            tables[f"{pre}_psd_radial.csv"] = df_tp
 
     # SL5: + L = 5 mm
     SL = gauss(SF, cfg["S_L_macro_mm"], dx)
@@ -1009,6 +1225,7 @@ def chain_areal(zbox: list, dx: float, cfg: dict, extras: dict | None = None,
     del SF
     out.update(areal_params(SL[m:-m, m:-m], dx, "SL5", cfg, extras=extras))
     out.update({f"SL5_{k}": v for k, v in g_factor_3d(SL[m:-m, m:-m], dx, cfg).items()})
+    v36.update({f"SL5_{k}": v for k, v in feature_params(SL[m:-m, m:-m], dx, cfg).items()})
     w2, df_w2 = wavelet_2d(SL[m:-m, m:-m], dx, cfg)                     # ondaletas 2D na SL5
     out.update(w2)
     if tables is not None:
@@ -1019,6 +1236,7 @@ def chain_areal(zbox: list, dx: float, cfg: dict, extras: dict | None = None,
     del SL
 
     out.update(micro)                                                  # mesma ordem de colunas da v1
+    out.update(v36)                                                    # colunas novas sempre depois
     return out
 
 
@@ -1150,7 +1368,8 @@ def write_project_index(out: Path) -> dict:
 
 PROJECT_FILES = ("projeto.json", "resumo_geral.csv", "execucao.json", "resumo.json", "cadeiaA_segmentos.csv",
                  "espectro_terco_oitava.csv", "espectro_por_perfil.csv", "psd_media.csv", "previa.npz",
-                 "visualizacao.npz", "ondaletas_perfil.csv", "ondaletas_2d.csv", "psd_radial.csv", "erro.txt")
+                 "visualizacao.npz", "ondaletas_perfil.csv", "ondaletas_2d.csv", "psd_radial.csv",
+                 "TOP_psd_radial.csv", "TOP20_psd_radial.csv", "erro.txt")
 
 
 def pack_project(out: Path) -> Path:

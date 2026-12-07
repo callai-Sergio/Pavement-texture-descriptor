@@ -16,6 +16,19 @@
 - Old dated changelogs moved to `docs/historico/`, together with the 2026-11-10 summary of next steps (all done).
 - Calculation core unchanged (3.5.0): no recomputation needed.
 
+## [3.6.0] - 2026-12-07
+
+### Added
+- **Feature parameters (ISO 25178-2)** for paper B (texture × friction): `SL5_Spd`, `SL5_Spc`, `SL5_S5p`, `SL5_S5v`, `SL5_S10z`, `MICRO_Spd`, `MICRO_Spc`, plus the robustness variants `SL5_Spd_w01`, `SL5_Spd_w10`, `SL5_Spc_w01`, `SL5_Spc_w10` (Wolf pruning at 1 % and 10 % of Sz). Significant peaks come from Wolf pruning of the watershed change tree at 5 % of Sz, computed as the peaks whose dynamic (descent needed to reach a higher peak, 8-neighbourhood) is at least the threshold; pits are the same on −z. Spc = mean of −(∂²z/∂x² + ∂²z/∂y²)/2 at the peaks (central differences on the native grid). Peaks near the edge count normally. Bookkeeping columns: `*_feat_poda_mm` (threshold), `*_feat_n_picos`, `SL5_feat_n_vales`. Configuration `F_wolf_pct`, `F_wolf_variants_pct`, `F_n_top`.
+- **PSD of the surface top** (descriptive, Sun et al. 2025): the levelled SF surface is cut at c and z_top = max(z − c, 0) goes through the same radial PSD as `psd_radial.csv`. `TOP_*`: c = 0.5·Sq; `TOP20_*`: c at Smr = 20 %. Columns `*_corte_mm`, `*_frac_area`, `*_rms_micro` (0.05–0.5 mm) and `*_rms_macro` (0.5–5 mm), the RMS being the sum of the 2D PSD over the modes of the band. Per-scan files `TOP_psd_radial.csv` and `TOP20_psd_radial.csv` (included in the `.tlproj`). Configuration `T_cut_sq`, `T20_smr_pct`, `T_bands_mm`.
+- `tools/comparar_versoes.py`: compares two results folders (or `.tlproj`) file by file and reports every old numeric column whose values changed (exit code 1), e.g. `Resultados_v3.5` against `Resultados_v3.6`.
+- Viewer groups "Features – ISO 25178-2" and "PSD of the surface top" (EN/DE/PT); Excel exporter columns and legend.
+- Tests: peak dynamics against the definition on a random surface; Gaussian bumps with known count, curvature A/σ², S5p and S5v at the three pruning levels; band RMS of a sinusoid; cut heights.
+
+### Changed
+- Calculation core 3.6.0: all existing columns are computed by unchanged code and written before the new ones (checked on a synthetic 22 M-point scan: 175 of 175 old values identical). Results need recomputing (`Resultados_v3.6`).
+- New dependency of the pipeline venv: `numba` (only for the pruning; run `./servidor.sh instalar` after `git pull`). About +30 s per 22 M points; `BYTES_PER_POINT` raised to 40 for the worker estimate.
+
 ## [3.5.0] - 2026-11-10
 
 ### Added
