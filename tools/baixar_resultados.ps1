@@ -10,7 +10,7 @@
 # Opções: -Destino "D:\outra\pasta"  -Servidor "usuario@host"  -PastaRemota "/caminho/no/servidor"
 param(
     [string]$Servidor = "sergio@137.226.169.235",
-    [string]$PastaRemota = "/data/callai/workspace/tyron",
+    [string]$PastaRemota = "/data/callai/workspace/tyron/dados",
     [string]$Destino = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) "projetos")
 )
 $ErrorActionPreference = "Stop"
