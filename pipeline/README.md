@@ -1,4 +1,4 @@
-# TextureLab Batch (v3.2.0)
+# TextureLab Batch (v3.6.0)
 
 Cálculo em lote, sem interface, dos descritores de textura de pavimento a partir de
 varreduras 3dT (LAZ). Núcleo conferido contra as normas ISO 13473-1:2019, 13473-4:2024,
@@ -25,7 +25,7 @@ os números não mudam por atualização de biblioteca feita para outra coisa. P
 ### Calcular, com uso do servidor controlado
 
 ```bash
-./servidor.sh iniciar /data/callai/workspace/tyron/dados/LAZ /data/callai/workspace/tyron/dados/Resultados_v3.5
+./servidor.sh iniciar /data/callai/workspace/tyron/dados/LAZ /data/callai/workspace/tyron/dados/Resultados_v3.6
 ./servidor.sh status            # n/total, RAM e CPU em uso, estimativa de término, erros
 ./servidor.sh pausar            # congela (libera CPU); ./servidor.sh continuar retoma
 ./servidor.sh parar             # interrompe; iniciar de novo pula o que já terminou
@@ -42,7 +42,7 @@ Limites padrão (topo do script ou variável de ambiente, ex.: `CPU_NUCLEOS=8 ./
 | `DISCO_LIVRE_MIN_GB` | 20 | não inicia sem espaço em disco |
 | disco | `idle` | leitura e escrita só quando ninguém mais está usando o disco |
 
-São ~1,9 GB de pico e ~2 min por arquivo com o servidor livre. Com o servidor carregado demora mais.
+São ~2,7 GB de pico e ~4 min por arquivo com o servidor livre (3.6.0; os 80 scans levam ~80 min com 4 processos). Depois de um `git pull` que mude o `requirements.txt` (a 3.6.0 acrescentou o `numba`), rode `./servidor.sh instalar` de novo. Com o servidor carregado demora mais.
 
 ### No PC (sem depender do servidor)
 

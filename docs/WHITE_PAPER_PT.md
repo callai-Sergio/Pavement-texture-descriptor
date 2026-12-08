@@ -2,7 +2,7 @@
 
 Cálculo em lote de descritores de textura de pavimento a partir de varreduras 3dT
 
-Versão 3.5.0 · 10 nov. 2026 · Sergio Callai
+Versão 3.6.0 · 8 dez. 2026 · Sergio Callai
 
 > Os três diagramas da versão online (fluxo de processamento, esquema do MSD e curva de material) não são exportáveis para Markdown; aqui estão descritos em texto.
 
@@ -17,6 +17,7 @@ O `pipeline/texturelab_batch.py` lê varreduras 3D de pavimento do equipamento 3
 - **Expoente de Hurst e dimensão fractal:** descritivos, pela inclinação do espectro de potência, ajustados separadamente para micro e macrotextura; a partir da v3.3.0 também em 2D, pela PSD radial da superfície.
 - **Percentis de altura e g-factor 3D (v3.3.0):** P50/P70/P90/P95 e P90/P70 por superfície areal; o g-factor do Anexo B aplicado à superfície. Descritivos.
 - **Verificação dos filtros (v3.4.0):** cada filtro do pipeline é conferido contra a transmissão que a sua norma prescreve.
+- **Parâmetros de feature e PSD do topo (v3.6.0):** Spd, Spc, S5p, S5v e S10z (ISO 25178-2, poda de Wolf em 5 % de Sz) na SL5 e na MICRO, e a PSD da parte da superfície SF acima de um plano de corte (Sun et al. 2025). Entraram para o estudo de textura e atrito.
 
 O script foi verificado com sinais sintéticos de resposta conhecida e com o arquivo real B6 MP1 (SMA 11): MPD = 0,819 mm em 70 s por arquivo, numa única CPU. A microtextura sai marcada como provisória até que a resolução óptica do 3dT seja conhecida.
 
@@ -39,6 +40,8 @@ O script substitui o cálculo do aplicativo Streamlit TextureLab por um núcleo 
 | g-factor 3D (v3.3.0) | análogo do Anexo B da DIN ISO 10844 | Descritivo, sem norma |
 | Assimetria robusta: Ssk aparado e Bowley (v3.5.0) | — | Descritivo, sem norma; o Ssk continua sendo o valor normativo |
 | Energias e anisotropia por ondaletas (v3.2.0) | — | Descritivo, sem norma |
+| Spd, Spc, S5p, S5v, S10z (v3.6.0) | ISO 25178-2, poda de Wolf em 5 % de Sz | Definição conforme; ainda não conferido contra uma implementação de referência. MICRO provisório |
+| PSD do topo da superfície, `TOP_` e `TOP20_` (v3.6.0) | — | Descritivo, sem norma (Sun et al. 2025) |
 
 **g-factor e assimetria (v3.2.0):** conforme a DIN ISO 10844:2024-11, cláusula 5.3.2 e Anexo B, por segmento de 100 mm do perfil do MPD (processamento da ISO 13473-1 sem passa-baixa, média zero); z_mid = (z_max + z_min)/2 e g = distribuição cumulativa onde z_mid cruza a curva de Abbott; média dos segmentos por ponto de medição (`g_factor_media`). A assimetria da 5.3.2 é o Rsk por segmento (ISO 13473-2), média em `perfil_Rsk_media`. O espectro da 5.3.3 pede bandas de 5 a 100 mm; com varreduras de ~257 mm e l ≥ 12·λ (ISO 13473-4) só as bandas até 20 mm são alcançáveis.
 
@@ -211,6 +214,39 @@ Transformada discreta de ondaletas ortonormal (Daubechies db4, periodização); 
 
 Por oitava, portanto não comparável 1:1 com o espectro de terço de oitava (uma oitava contém três bandas, ≈ +4,8 dB).
 
+### 3.10 Parâmetros de feature (ISO 25178-2, v3.6.0)
+
+Os parâmetros de feature descrevem picos e vales individuais, e não a distribuição de alturas. A ISO 25178-2 segmenta a superfície em montes (watershed) e junta os insignificantes pela poda de Wolf: o monte de menor altura acima da sua sela mais baixa é incorporado ao vizinho, repetidamente, até que todos os montes restantes tenham pelo menos a altura do limiar. O limiar é 5 % de Sz da mesma superfície.
+
+O script chega ao mesmo resultado sem montar o mapa de segmentação. Ele percorre os pontos da grade do mais alto ao mais baixo e une pontos vizinhos (vizinhança de 8) em montes. Quando dois montes se encontram num ponto de sela, o de pico mais baixo termina ali; a sua **dinâmica** é a altura do pico acima dessa sela. Um pico é significativo quando a dinâmica é pelo menos o limiar, e isso é exatamente o que sobra depois da poda de Wolf. O pico mais alto nunca termina e é sempre significativo. Os vales são o mesmo procedimento em −z. Um teste confere as dinâmicas contra uma busca exaustiva numa superfície aleatória.
+
+| Campo | Definição | Unidade | Superfícies |
+| --- | --- | --- | --- |
+| `Spd` | picos significativos por unidade de área | 1/mm² | SL5, MICRO |
+| `Spc` | média de −½(∂²z/∂x² + ∂²z/∂y²) nos picos significativos | 1/mm | SL5, MICRO |
+| `S5p` | altura média dos 5 picos significativos mais altos, acima do plano médio | mm | SL5 |
+| `S5v` | profundidade média dos 5 vales significativos mais fundos, abaixo do plano médio | mm | SL5 |
+| `S10z` | S5p + S5v | mm | SL5 |
+| `Spd_w01`, `Spd_w10`, `Spc_w01`, `Spc_w10` | Spd e Spc com poda em 1 % e 10 % de Sz (robustez) | | SL5 |
+
+- **Curvatura:** segundas diferenças centrais (3 pontos) na grade nativa de 0,011 mm. Por isso o Spc inclui a textura fina no topo de cada pico; na MICRO, que não tem S-filter, fica próximo do ruído do sensor. Nos 80 scans da `Resultados_v3.6` a mediana de SL5_Spc é 80 1/mm (raio de curvatura de cerca de 12 µm), com cauda até 2.300 1/mm.
+- **Bordas:** a área avaliada já exclui a margem de 5 mm (0,5 mm na MICRO). Picos perto da borda contam normalmente; o Spc deixa de fora os picos na última linha ou coluna.
+- **Limiar:** 5 % de Sz depende de um único ponto mais alto e um mais baixo. Um spike que sobrar na SL5 aumenta o Sz e poda mais picos; as variantes de 1 % e 10 % mostram o quanto isso pesa.
+- **Campos de controle:** `*_feat_poda_mm` (limiar em mm), `*_feat_n_picos`, `SL5_feat_n_vales`.
+- **Validação em aberto:** Spd e Spc são sensíveis ao S-filter, à poda e à vizinhança. Antes de usar numa publicação, comparar 2 ou 3 scans com uma implementação de referência (MountainsMap ou softgauges da ISO 25178-71) com a mesma configuração.
+
+### 3.11 PSD do topo da superfície (descritivo, v3.6.0)
+
+A borracha toca primeiro a parte de cima da textura. Seguindo Sun et al. (2025), a superfície SF é cortada por um plano acima da média e a PSD é calculada só do que fica acima dele:
+
+1. Superfície SF sem a margem de 5 mm, nivelada (plano médio z = 0).
+2. Altura de corte c: `TOP_` usa c = 0,5 · Sq; `TOP20_` usa a altura em que Smr = 20 % (os 20 % mais altos da área, semelhante a Kanafi, citado em Mao et al. 2025).
+3. z_topo = max(z − c, 0).
+4. PSD radial 2D de z_topo com os mesmos blocos, janela e bins da seção 3.7 (`TOP_psd_radial.csv`, `TOP20_psd_radial.csv`).
+5. RMS de z_topo nas faixas micro (0,05–0,5 mm) e macro (0,5–5 mm), pela soma da PSD 2D sobre os modos cujo comprimento de onda 1/q está na faixa.
+
+Campos: `*_corte_mm` (c), `*_frac_area` (fração da área acima de c), `*_rms_micro`, `*_rms_macro`. O limite de 0,05 mm coincide com o S-filter da SF, então a RMS micro fica um pouco atenuada na ponta curta.
+
 ## 4. Saídas
 
 Cada arquivo LAZ gera uma pasta própria. No fim do lote, o script junta todos os resumos numa tabela única, com uma linha por MP. Os dados brutos nunca são alterados.
@@ -227,6 +263,8 @@ resultados/
       espectro_por_perfil.csv
       psd_media.csv
       psd_radial.csv            a partir da v3.3.0
+      TOP_psd_radial.csv        a partir da v3.6.0
+      TOP20_psd_radial.csv      a partir da v3.6.0
       ondaletas_perfil.csv      a partir da v3.2.0
       ondaletas_2d.csv          a partir da v3.2.0
       previa.npz
@@ -247,6 +285,7 @@ resultados/
 | `espectro_por_perfil.csv` | Nível de cada banda (coluna) em cada perfil (linha) | Dispersão do espectro; incerteza |
 | `psd_media.csv` | PSD média no sentido da via: frequência (mm⁻¹), comprimento de onda (mm) e PSD (mm³) | Conferir o ajuste de Hurst; gráfico log-log |
 | `psd_radial.csv` | PSD 2D radial da SF: frequência espacial q (mm⁻¹), comprimento de onda (mm), PSD₂D (mm⁴) e número de modos por intervalo (v3.3.0) | Conferir o Hurst 2D; gráfico log-log |
+| `TOP_psd_radial.csv`, `TOP20_psd_radial.csv` | PSD radial 2D do topo z_topo (corte em 0,5·Sq e em Smr = 20 %), mesmas colunas da `psd_radial.csv` (v3.6.0) | Onde está a energia da zona de contato |
 | `ondaletas_perfil.csv`, `ondaletas_2d.csv` | Energia de ondaletas por oitava: perfil (µm rms, dB) e energias direcionais 2D na SL5 (v3.2.0) | Parcelas micro/macro; anisotropia |
 | `previa.npz` | Mapa de alturas reduzido 8× em cada eixo (cerca de 490 × 2 900 células, float16) e o passo em mm | Visualização 2D/3D leve |
 | `visualizacao.npz` | Curvas de Abbott, histogramas de alturas, perfis e segmentos de exemplo para o visualizador | Só para o visualizador; não altera os parâmetros |
@@ -274,6 +313,9 @@ Alturas e volumes estão em mm (volumes em mm³/mm², que equivale a mm; multipl
 | | `Ssk_trim05`, `Ssk_trim2`, `Ssk_bowley` | Assimetria sem 0,5 % / 2 % de cada cauda e assimetria de Bowley pelos quartis (v3.5.0) |
 | | `g3D_pct`, `g3D_desvio`, `g3D_n_trechos` (só SF e SL5) | g-factor 3D (%): média e desvio dos trechos de 100 mm e o número de trechos (v3.3.0) |
 | | `MICRO_status` | Texto que marca a microtextura como provisória |
+| Features (`SL5_`, `MICRO_`) | `Spd`, `Spc`; na SL5 também `S5p`, `S5v`, `S10z`, `Spd_w01`, `Spd_w10`, `Spc_w01`, `Spc_w10` | Densidade de picos (1/mm²), curvatura média dos picos (1/mm), altura de cinco picos e profundidade de cinco vales, altura de dez pontos (mm); variantes com poda em 1 % e 10 % de Sz (v3.6.0) |
+| | `feat_poda_mm`, `feat_n_picos`, `feat_n_vales` | Limiar da poda (mm), número de picos e vales significativos (v3.6.0) |
+| PSD do topo (`TOP_`, `TOP20_`) | `corte_mm`, `frac_area`, `rms_micro`, `rms_macro` | Altura de corte (mm), fração da área acima dela, RMS de z_topo em 0,05–0,5 e 0,5–5 mm (mm) (v3.6.0) |
 | Hurst e fractal (sufixo `_micro` ou `_macro`) | `H`, `D_perfil`, `D_superficie`, `H_beta`, `H_R2`, `H_faixa_mm`, `H_aviso`, `H_n_linhas`, `H_segmento_mm`, `H_micro_status` | Expoente de Hurst, dimensão fractal de perfil e de superfície, expoente da PSD, qualidade do ajuste, faixa usada e aviso se H sair de (0, 1) |
 | Hurst 2D (sufixo `_micro` ou `_macro`) | `H2D`, `D2D_superficie`, `H2D_beta`, `H2D_R2`, `H2D_aviso`; `R_n_blocos`, `R_bloco_mm` | Expoente de Hurst 2D, dimensão fractal de superfície, expoente da PSD₂D, qualidade do ajuste; número e tamanho dos blocos (v3.3.0) |
 | Ondaletas | `W_rms_micro_um`, `W_rms_macro_um`, `W_fracao_micro`, `W2_anisotropia_micro`, `W2_anisotropia_macro` | Energia de ondaletas micro e macro (µm rms), parcela micro, anisotropia 2D (v3.2.0) |
@@ -284,6 +326,7 @@ Alturas e volumes estão em mm (volumes em mm³/mm², que equivale a mm; multipl
 - **MPD** é o número para comparar com outros equipamentos e com a mancha de areia (ETD = 1,1 · MPD, se for preciso). O MPD de um local é a média dos MPs, informada com o desvio-padrão e o número de segmentos.
 - **O espectro** mostra em que comprimentos de onda está a energia da textura. É a base para estudos de ruído pneu-pavimento.
 - **Ssk negativo** indica uma superfície dominada por vazios (textura negativa, típica de SMA). Ssk positivo indica uma superfície dominada por picos. Quando o Ssk e a assimetria aparada ou de Bowley têm sinais diferentes, quem decide o Ssk é uma pequena fração de pontos extremos, não o grosso da superfície.
+- **Spd e S5p** andam em sentidos opostos: texturas abertas têm poucos picos significativos e altos; texturas finas, muitos e baixos (Spearman −0,79 nos 80 scans). Leia o Spc junto com a nota de validação da 3.10.
 - **SF** descreve a textura inteira, **SL5** isola a escala dos agregados finos e **MICRO** descreve a aspereza dos agregados, ainda como valor provisório.
 
 ### 4.4 Equações dos parâmetros
@@ -428,11 +471,29 @@ S_{sk,\text{apar}\,t} = \frac{1}{\sigma_t^3}\,\frac{1}{N_t}\sum_{Q_t \le z_i \le
 z_{\text{mid}} = \frac{z_{\max} + z_{\min}}{2}, \qquad g = Mr \;\text{ tal que }\; c(Mr) = z_{\text{mid}}, \qquad g_{3D} = \frac{1}{N}\sum_{j=1}^{N} g_j
 ```
 
+**Parâmetros de feature (v3.6.0).** Com P o conjunto de picos significativos (dinâmica ≥ 0,05·Sz), A a área avaliada e z̄ a altura média:
+
+```math
+S_{pd} = \frac{|P|}{A}, \qquad S_{pc} = -\frac{1}{2\,|P|}\sum_{k \in P}\left(\frac{\partial^2 z}{\partial x^2} + \frac{\partial^2 z}{\partial y^2}\right)_k, \qquad S_{10z} = S_{5p} + S_{5v}
+```
+
+```math
+S_{5p} = \frac{1}{5}\sum_{k=1}^{5} (z_{p,k} - \bar{z}), \qquad S_{5v} = \frac{1}{5}\sum_{k=1}^{5} (\bar{z} - z_{v,k})
+```
+
+com z_p,k os cinco picos significativos mais altos e z_v,k os cinco vales significativos mais fundos.
+
+**PSD do topo (v3.6.0).** Com c a altura de corte e P₂D a PSD radial 2D de z_topo num bloco de lado L:
+
+```math
+z_{\text{topo}} = \max(z - \bar{z} - c,\, 0), \qquad \text{RMS}_{[\lambda_1, \lambda_2)} = \sqrt{\sum_{\lambda_1 \le 1/q < \lambda_2} P_{2D}(q)\,\Delta q^2}, \qquad \Delta q = 1/L
+```
+
 ## 5. Como executar
 
 O script é um arquivo Python único. Roda sem interface e sem GPU.
 
-**Requisitos:** Python 3.11 ou mais novo e cerca de 4 GB de RAM por arquivo processado em paralelo. No servidor compartilhado, use o `pipeline/servidor.sh` (venv próprio, limites de CPU, RAM e disco, pausa e retomada); veja `pipeline/README.md`.
+**Requisitos:** Python 3.11 ou mais novo e cerca de 4 GB de RAM por arquivo processado em paralelo. A partir da v3.6.0 o pipeline também precisa do `numba` (no `pipeline/requirements.txt`) para a poda de Wolf; com 4 processos os 80 scans levam cerca de 80 min (cerca de 4 min e 2,7 GB por arquivo). No servidor compartilhado, use o `pipeline/servidor.sh` (venv próprio, limites de CPU, RAM e disco, pausa e retomada); veja `pipeline/README.md`.
 
 ```bash
 pip install -r pipeline/requirements.txt
@@ -478,3 +539,5 @@ Os parâmetros das normas (largura de faixa, filtros, bandas) ficam no dicionár
 | IEC 61260-1 | Filtros de banda de oitava | Bordas das bandas de terço de oitava |
 | DIN ISO 10844:2024-11 | Pistas de ensaio para ruído pneu-pavimento | g-factor e assimetria (5.3.2, Anexo B); g-factor 3D por analogia |
 | ISO 21920-2, ISO 13565-1 | — | Não aplicadas |
+
+**Literatura (v3.6.0):** Kogbara, Masad, Woodward, Millar (2018), Construction and Building Materials 166, 227–240 (Spd como preditor do atrito); Kováč, Brna, Decký (2021), Coatings 11(10), 1180 (Spc e PTV); Sun, Luo, Rong, Yang (2025), Materials 18(15), 3643 (PSD do topo); Mao et al. (2025), Lubricants 13(7), 288.
