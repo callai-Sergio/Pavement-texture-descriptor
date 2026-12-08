@@ -1,10 +1,10 @@
 # Roadmap do TextureLab
 
-Estado em 2026-12-08: core 3.6.0 (parâmetros de feature e PSD do topo para o artigo B). `Resultados_v3.6` é o resultado atual (80/80, calculado em 2026-12-07; todas as colunas da v3.5 com diferença 0).
+Estado em 2026-12-08: core 3.7.0 (parâmetros de feature com e sem motivos de borda, PSD do topo, para o artigo B). `Resultados_v3.6` é o resultado atual (80/80; todas as colunas da v3.5 com diferença 0) até a `Resultados_v3.7` ser calculada.
 
 ## Em aberto
 
-- [ ] Validar Spd e Spc em 2 ou 3 scans contra uma referência (MountainsMap ou softgauges ISO 25178-71), com a mesma configuração (S 0,05 mm, L 5 mm, poda de Wolf 5 % de Sz, vizinhança de 8).
+- [ ] Calcular `Resultados_v3.7` (80 scans) e conferir com `tools/comparar_versoes.py` que todas as colunas da v3.6 ficaram iguais.
 - [ ] Resolução lateral óptica do 3dT: decide se a cadeia MICRO (e `MICRO_Spd`/`MICRO_Spc`) entra nos testes principais.
 - [ ] Exportar a tabela SRT (pêndulo) junto com as superfícies, para a aba Pêndulo do simulador (precisa ser anonimizada; ISO 4 não tem dado de pêndulo).
 - [ ] Se o simulador precisar de mais perfis ou cadeias para a aba Filtros, ampliar `tools/exportar_superficies.py` (formato em `docs/FORMATO_SUPERFICIES.md`).

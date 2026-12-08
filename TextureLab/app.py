@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 from components.i18n import LANGUAGES, DEFAULT_LANGUAGE, set_language, t  # noqa: E402
 from components.project_reader import Project, ProjectError  # noqa: E402
 
-APP_VERSION = "3.6.0"
+APP_VERSION = "3.7.0"
 APP_AUTHOR = "Sergio Callai"
 APP_YEAR = "2026"
 SHOW_PCA = False        # PCA desativada por enquanto na vista Estatística; True para reativar
@@ -73,14 +73,15 @@ for _c in ("SF", "SL5", "MICRO"):
     UNITS[f"{_c}_Smr2"] = "%"
     for _p in ("P50", "P70", "P90", "P95"):
         UNITS[f"{_c}_{_p}"] = "mm"
-for _c in ("SL5", "MICRO"):
-    UNITS[f"{_c}_Spd"] = "1/mm²"
-    UNITS[f"{_c}_Spc"] = "1/mm"
-for _k in ("S5p", "S5v", "S10z"):
-    UNITS[f"SL5_{_k}"] = "mm"
-for _w in ("w01", "w10"):
-    UNITS[f"SL5_Spd_{_w}"] = "1/mm²"
-    UNITS[f"SL5_Spc_{_w}"] = "1/mm"
+for _sb in ("", "_sb"):                      # _sb: sem borda, como o MountainsMap (núcleo 3.7.0)
+    for _c in ("SL5", "MICRO"):
+        UNITS[f"{_c}_Spd{_sb}"] = "1/mm²"
+        UNITS[f"{_c}_Spc{_sb}"] = "1/mm"
+    for _k in ("S5p", "S5v", "S10z"):
+        UNITS[f"SL5_{_k}{_sb}"] = "mm"
+    for _w in ("w01", "w10"):
+        UNITS[f"SL5_Spd_{_w}{_sb}"] = "1/mm²"
+        UNITS[f"SL5_Spc_{_w}{_sb}"] = "1/mm"
 for _p in ("TOP", "TOP20"):
     for _k in ("corte_mm", "rms_micro", "rms_macro"):
         UNITS[f"{_p}_{_k}"] = "mm"
@@ -105,6 +106,9 @@ PARAM_GROUPS = {
     # parâmetros de feature, ISO 25178-2 com poda de Wolf (núcleo 3.6.0)
     "features": ["SL5_Spd", "SL5_Spc", "SL5_S5p", "SL5_S5v", "SL5_S10z", "SL5_Spd_w01", "SL5_Spd_w10",
                  "SL5_Spc_w01", "SL5_Spc_w10", "MICRO_Spd", "MICRO_Spc"],
+    # os mesmos sem os motivos que tocam a borda, convenção do MountainsMap (núcleo 3.7.0)
+    "features_sb": ["SL5_Spd_sb", "SL5_Spc_sb", "SL5_S5p_sb", "SL5_S5v_sb", "SL5_S10z_sb", "SL5_Spd_w01_sb",
+                    "SL5_Spd_w10_sb", "SL5_Spc_w01_sb", "SL5_Spc_w10_sb", "MICRO_Spd_sb", "MICRO_Spc_sb"],
     # PSD do topo da SF (núcleo 3.6.0, descritivo)
     "top_psd": [f"{p}_{k}" for p in ("TOP", "TOP20") for k in ("corte_mm", "frac_area", "rms_micro", "rms_macro")],
 }

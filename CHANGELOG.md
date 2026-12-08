@@ -7,7 +7,21 @@
 - Roadmap: `Resultados_v3.6` done (all v3.5 columns identical); the simulator quantities (contact area, retained water, drainage) moved out of TextureLab, since the simulator is a separate project.
 
 ### Changed
-- `servidor.sh` default output folder and the viewer's help text point to `Resultados_v3.6`.
+- `servidor.sh` default output folder and the viewer's help text point to `Resultados_v3.6` (3.7.0: `Resultados_v3.7`).
+
+## [3.7.0] - 2026-12-08
+
+### Added
+- **Feature parameters without border motifs** (suffix `_sb`, "sem borda"), the convention of MountainsMap ("remove edge motifs", on by default) and of surfalize `exclude_edge=True`: `SL5_Spd_sb`, `SL5_Spc_sb`, `SL5_S5p_sb`, `SL5_S5v_sb`, `SL5_S10z_sb`, `SL5_Spd_w01_sb`, `SL5_Spd_w10_sb`, `SL5_Spc_w01_sb`, `SL5_Spc_w10_sb`, `SL5_feat_n_picos_sb`, `SL5_feat_n_vales_sb`, `MICRO_Spd_sb`, `MICRO_Spc_sb`, `MICRO_feat_n_picos_sb`. A significant peak (pit) is left out when its hill (dale) after Wolf pruning touches the border of the evaluation area; the hill is the union of the steepest-ascent basins merged into it, each insignificant hill being merged into the motif across its lowest saddle. Written after all other columns.
+- Viewer group "Features without border motifs"; Excel exporter columns and legend.
+- Test: the excluded peaks match an independent slow watershed + Wolf-pruning reference at three thresholds.
+
+### Changed
+- `BYTES_PER_POINT` raised to 48 (basin labels for the border test) for the worker estimate.
+- Calculation core 3.7.0. Every 3.6.0 column, including `Spd`, `Spc`, `S5p`, `S5v`, `S10z` (which count the border motifs), is unchanged. Results need recomputing for the new columns (`Resultados_v3.7`).
+
+### Validation
+- On four synthetic 600 × 600 surfaces the peaks and pits kept by `_sb` are the same as surfalize 0.19.2 with `exclude_edge=True` (S5p, S5v identical; Spc equal to 5 digits). Spd differs by a constant 0.33 % because surfalize divides by (n − 1)² pixel areas and TextureLab by n². On a 25 mm crop of A9 PA08, surfalize with `exclude_edge=True` gave the same Spd, Spc and S10z as MountainsLab Premium.
 
 ## [3.6.0] - 2026-12-07
 

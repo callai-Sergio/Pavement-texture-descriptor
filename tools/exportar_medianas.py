@@ -44,7 +44,15 @@ AREAL = [("Ssk", "-", "Skewness (ISO 25178-2)"),
          ("Spd_w01", "1/mm²", "Spd with Wolf pruning 1 % of Sz (robustness check)"),
          ("Spd_w10", "1/mm²", "Spd with Wolf pruning 10 % of Sz (robustness check)"),
          ("Spc_w01", "1/mm", "Spc with Wolf pruning 1 % of Sz (robustness check)"),
-         ("Spc_w10", "1/mm", "Spc with Wolf pruning 10 % of Sz (robustness check)")]
+         ("Spc_w10", "1/mm", "Spc with Wolf pruning 10 % of Sz (robustness check)"),
+         # 3.7.0: the same without the motifs whose region touches the border (MountainsMap convention)
+         ("Spd_sb", "1/mm²", "Spd excluding peaks whose hill touches the border (MountainsMap convention)"),
+         ("Spc_sb", "1/mm", "Spc excluding peaks whose hill touches the border (MountainsMap convention)"),
+         ("S5p_sb", "mm", "S5p excluding peaks whose hill touches the border (MountainsMap convention)"),
+         ("S5v_sb", "mm", "S5v excluding pits whose dale touches the border (MountainsMap convention)"),
+         ("S10z_sb", "mm", "S5p_sb + S5v_sb (MountainsMap convention)"),
+         ("Spd_w01_sb", "1/mm²", "Spd_w01 without border motifs"), ("Spd_w10_sb", "1/mm²", "Spd_w10 without border motifs"),
+         ("Spc_w01_sb", "1/mm", "Spc_w01 without border motifs"), ("Spc_w10_sb", "1/mm", "Spc_w10 without border motifs")]
 # (coluna no resumo, nome curto, unidade, descrição)
 PROFILE = [("MPD", "MPD", "mm", "Mean Profile Depth (ISO 13473-1)"),
            ("g_factor_media", "g", "%", "g-factor (DIN ISO 10844:2024 Annex B), mean of the 100 mm segments"),

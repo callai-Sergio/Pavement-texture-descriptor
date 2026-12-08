@@ -82,6 +82,10 @@ def test_results_and_viewer_data(project):
     assert r["SL5_Spd_w01"] >= r["SL5_Spd"] >= r["SL5_Spd_w10"] > 0
     keys = list(r)
     assert keys.index("MICRO_status") < keys.index("SL5_Spd")              # colunas novas depois das antigas
+    assert keys.index("TOP20_rms_macro") < keys.index("MICRO_Spd_sb") < keys.index("SL5_Spd_sb")   # _sb no fim
+    for k in ("SL5_Spd_sb", "SL5_Spc_sb", "SL5_S5p_sb", "SL5_S10z_sb", "MICRO_Spd_sb"):
+        assert r.get(k) is not None and np.isfinite(r[k]), k
+    assert r["SL5_feat_n_picos_sb"] <= r["SL5_feat_n_picos"]
     with np.load(od / "visualizacao.npz", allow_pickle=False) as v:
         assert int(v["versao_formato"]) == tb.FORMAT_VERSION
         for ch in ("SF", "SL5", "MICRO"):
@@ -363,7 +367,73 @@ def test_feature_params_wolf_pruning_on_bumps():
     assert o["S10z"] == pytest.approx(o["S5p"] + o["S5v"])
     assert o["feat_poda_mm"] == pytest.approx(0.05 * (z.max() - z.min()))
     m = tb.feature_params(z, dx, cfg, pits=False, variants=False)
-    assert set(m) == {"feat_poda_mm", "Spd", "Spc", "feat_n_picos"}
+    assert set(m) == {"feat_poda_mm", "Spd", "Spc", "feat_n_picos", "Spd_sb", "Spc_sb", "feat_n_picos_sb"}
+    assert o["feat_n_picos_sb"] <= o["feat_n_picos"] and o["feat_n_vales_sb"] <= o["feat_n_vales"]
+    assert list(o).index("S10z") < list(o).index("Spd_sb")                 # colunas _sb depois das da 3.6
+
+
+def _ref_edge_hills(z, h):
+    """Referência independente (lenta) da exclusão de borda: bacias por subida mais íngreme, grafo de
+    regiões com sela = maior mínimo do par na fronteira, poda de Wolf fundindo o motivo de menor altura
+    local no vizinho da sela mais alta, até todos terem altura >= h. Devolve {pico: toca a borda}."""
+    ny, nx = z.shape
+    nb = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1) if (a, b) != (0, 0)]
+    up = {}
+    for y in range(ny):
+        for x in range(nx):
+            best = (y, x)
+            for a, b in nb:
+                if 0 <= y + a < ny and 0 <= x + b < nx and z[y + a, x + b] > z[best]:
+                    best = (y + a, x + b)
+            up[(y, x)] = best
+    lab = {}
+    for p in up:
+        q = p
+        while up[q] != q:
+            q = up[q]
+        lab[p] = q
+    adj = {r: {} for r in set(lab.values())}
+    for (y, x), r in lab.items():
+        for a, b in ((0, 1), (1, 0), (1, 1), (1, -1)):
+            if 0 <= y + a < ny and 0 <= x + b < nx:
+                o = lab[(y + a, x + b)]
+                if o != r:
+                    s_ = min(z[y, x], z[y + a, x + b])
+                    if s_ > adj[r].get(o, -np.inf):
+                        adj[r][o] = adj[o][r] = s_
+    peak = {r: r for r in adj}
+    owner = {r: r for r in adj}
+    while True:
+        cand = [(z[peak[r]] - max(adj[r].values()), r) for r in adj if adj[r]]
+        if not cand:
+            break
+        hgt, r = min(cand)
+        if hgt >= h:
+            break
+        n_ = max(adj[r], key=adj[r].get)
+        for o, s_ in adj.pop(r).items():
+            del adj[o][r]
+            if o != n_ and s_ > adj[n_].get(o, -np.inf):
+                adj[n_][o] = adj[o][n_] = s_
+        if z[peak[r]] > z[peak[n_]]:
+            peak[n_] = peak[r]
+        for k in owner:
+            if owner[k] == r:
+                owner[k] = n_
+    border = {owner[lab[(y, x)]] for y in range(ny) for x in range(nx) if y in (0, ny - 1) or x in (0, nx - 1)}
+    return {peak[r]: (r in border) for r in adj}
+
+
+def test_edge_exclusion_matches_watershed_reference():
+    from scipy import ndimage
+    rng = np.random.default_rng(5)
+    z = ndimage.gaussian_filter(rng.normal(size=(45, 60)), 1.2).astype(np.float32)
+    for frac in (0.02, 0.05, 0.1):
+        h = frac * float(z.max() - z.min())
+        idx, dyn, masks = tb.significant_extrema(z, [h], edge=True)
+        sig = dyn >= h
+        got = {divmod(int(i), z.shape[1]): bool(e) for i, e, s_ in zip(idx, masks[h], sig) if s_}
+        assert got == _ref_edge_hills(z, h)
 
 
 def test_top_psd_band_rms_and_cut():
