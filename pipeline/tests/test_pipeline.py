@@ -72,8 +72,16 @@ def test_results_and_viewer_data(project):
     assert "H_macro" in r and "SL5_Sq" in r and "MICRO_Sq" in r
     assert 0 <= r["W_fracao_micro"] <= 1 and -1 <= r["W2_anisotropia_macro"] <= 1
     for name in ("cadeiaA_segmentos.csv", "espectro_terco_oitava.csv", "psd_media.csv", "previa.npz",
-                 "visualizacao.npz", "ondaletas_perfil.csv", "ondaletas_2d.csv"):
+                 "visualizacao.npz", "ondaletas_perfil.csv", "ondaletas_2d.csv", "TOP_psd_radial.csv",
+                 "TOP20_psd_radial.csv"):
         assert (od / name).exists(), name
+    for k in ("SL5_Spd", "SL5_Spc", "SL5_S5p", "SL5_S10z", "SL5_Spd_w01", "SL5_Spd_w10", "SL5_Spc_w01",
+              "SL5_Spc_w10", "MICRO_Spd", "MICRO_Spc", "TOP_corte_mm", "TOP_frac_area", "TOP_rms_micro",
+              "TOP_rms_macro", "TOP20_corte_mm", "TOP20_frac_area", "TOP20_rms_micro", "TOP20_rms_macro"):
+        assert r.get(k) is not None and np.isfinite(r[k]), k
+    assert r["SL5_Spd_w01"] >= r["SL5_Spd"] >= r["SL5_Spd_w10"] > 0
+    keys = list(r)
+    assert keys.index("MICRO_status") < keys.index("SL5_Spd")              # colunas novas depois das antigas
     with np.load(od / "visualizacao.npz", allow_pickle=False) as v:
         assert int(v["versao_formato"]) == tb.FORMAT_VERSION
         for ch in ("SF", "SL5", "MICRO"):
@@ -280,3 +288,102 @@ def test_filters_match_standards():
     assert vf.measure_chain_a_lp(np.array([2.4]))[0] == pytest.approx(0.5, abs=0.005)
     g = vf.third_octave_response(5.0, 0.1, [5.0, 5.0 * 10 ** 0.05])
     assert g[0] == pytest.approx(0.0, abs=0.05) and g[1] == pytest.approx(-3.01, abs=0.1)
+
+
+# ------------------------------------------------------------------------------------------
+# 3.6.0: parâmetros de feature (poda de Wolf) e PSD do topo
+# ------------------------------------------------------------------------------------------
+def _brute_dynamics(z):
+    """Dinâmica por definição: para cada máximo regional p, o maior nível l em que a componente de
+    {z >= l} (vizinhança de 8) que contém p também contém um ponto mais alto que p; dyn = z_p − l."""
+    from scipy import ndimage
+    st = np.ones((3, 3))
+    levels = np.unique(z)[::-1]
+    lab_cache = {}
+    out = {}
+    mx = ndimage.maximum_filter(z, footprint=st, mode="constant", cval=-np.inf) == z
+    for p in zip(*np.nonzero(mx)):
+        zp = z[p]
+        if zp == z.max():
+            continue
+        for lv in levels[levels < zp]:
+            if lv not in lab_cache:
+                lab_cache[lv] = ndimage.label(z >= lv, structure=st)[0]
+            lab = lab_cache[lv]
+            if (z[lab == lab[p]] > zp).any():
+                out[p[0] * z.shape[1] + p[1]] = zp - lv
+                break
+    return out
+
+
+def test_peak_dynamics_match_definition():
+    from scipy import ndimage
+    rng = np.random.default_rng(3)
+    z = ndimage.gaussian_filter(rng.normal(size=(40, 50)), 1.5).astype(np.float32)
+    ref = _brute_dynamics(z)
+    idx, dyn = tb.significant_extrema(z, [1e-9])
+    got = {int(i): float(d) for i, d in zip(idx, dyn) if np.isfinite(d)}
+    assert set(got) == set(ref)
+    for k in ref:
+        assert got[k] == pytest.approx(ref[k], abs=1e-6)
+
+
+def _bumps(heights, sigma=0.3, dx=0.02, pitch=3.0, n_side=None):
+    """Montes gaussianos A·exp(−r²/2σ²) numa grade regular (pitch mm): curvatura no pico
+    −½(z_xx + z_yy) = A/σ² e dinâmica ≈ A (selas ≈ 0)."""
+    n_side = n_side or int(np.ceil(np.sqrt(len(heights))))
+    n = int(round(n_side * pitch / dx))
+    y, x = (np.mgrid[0:n, 0:n] + 0.5) * dx
+    z = np.zeros((n, n))
+    for k, a in enumerate(heights):
+        cy, cx = (k // n_side + 0.5) * pitch, (k % n_side + 0.5) * pitch
+        z += a * np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * sigma ** 2))
+    return z.astype(np.float32), dx, n * dx
+
+
+def test_feature_params_wolf_pruning_on_bumps():
+    # 6 montes grandes, 4 entre 1 % e 5 % de Sz (só contam na poda de 1 %), 2 abaixo de 1 % (nunca)
+    big = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
+    mid = [0.03, 0.03, 0.025, 0.02]
+    tiny = [0.005, 0.004]
+    hs = big + mid + tiny
+    z, dx, side = _bumps(hs, n_side=4)
+    z = np.concatenate([z, -_bumps([0.4, 0.35, 0.3, 0.25, 0.2, 0.15], n_side=4)[0]], axis=0)   # vales embaixo
+    area = z.shape[0] * z.shape[1] * dx * dx
+    cfg = tb.load_config(None)
+    o = tb.feature_params(z, dx, cfg)
+    mean = float(z.astype(np.float64).mean())
+    assert o["feat_n_picos"] == 6 and o["Spd"] == pytest.approx(6 / area)
+    assert o["Spd_w01"] == pytest.approx(10 / area) and o["Spd_w10"] == pytest.approx(6 / area)
+    assert o["Spc"] == pytest.approx(np.mean(big) / 0.3 ** 2, rel=0.01)
+    assert o["Spc_w01"] == pytest.approx(np.mean(big + mid) / 0.3 ** 2, rel=0.01)
+    assert o["S5p"] == pytest.approx(np.mean(big[:5]) - mean, abs=1e-3)
+    assert o["feat_n_vales"] == 6
+    assert o["S5v"] == pytest.approx(np.mean([0.4, 0.35, 0.3, 0.25, 0.2]) + mean, abs=1e-3)
+    assert o["S10z"] == pytest.approx(o["S5p"] + o["S5v"])
+    assert o["feat_poda_mm"] == pytest.approx(0.05 * (z.max() - z.min()))
+    m = tb.feature_params(z, dx, cfg, pits=False, variants=False)
+    assert set(m) == {"feat_poda_mm", "Spd", "Spc", "feat_n_picos"}
+
+
+def test_top_psd_band_rms_and_cut():
+    dx, n = 0.02, 1024
+    x = np.arange(n) * dx
+    z = np.broadcast_to(0.1 * np.sin(2 * np.pi * x / 1.28), (n, n)).astype(np.float32)   # λ = 1,28 mm
+    cfg = tb.load_config(None)
+    cfg["R_tile"] = 512
+    # corte bem abaixo do vale: z_topo = z + const -> RMS da senoide inteira (0,1/√2) na faixa macro
+    cfg["T_cut_sq"] = -100.0
+    o, df = tb.top_psd(z, dx, cfg, "TOP", "sq")
+    assert o["TOP_frac_area"] == 1.0
+    assert o["TOP_rms_macro"] == pytest.approx(0.1 / np.sqrt(2), rel=0.03)
+    assert o["TOP_rms_micro"] < 0.01 * o["TOP_rms_macro"]
+    assert {"q_por_mm", "lambda_mm", "PSD2D_mm4", "n_modos"} <= set(df)
+    cfg = tb.load_config(None)
+    cfg["R_tile"] = 512
+    o, _ = tb.top_psd(z, dx, cfg, "TOP", "sq")                    # c = 0,5·Sq = 0,5·0,1/√2
+    assert o["TOP_corte_mm"] == pytest.approx(0.5 * 0.1 / np.sqrt(2), rel=1e-3)
+    assert o["TOP_frac_area"] == pytest.approx(0.5 - np.arcsin(0.5 / np.sqrt(2)) / np.pi, abs=0.01)
+    rng = np.random.default_rng(0)
+    o, _ = tb.top_psd(rng.normal(size=(600, 600)).astype(np.float32), dx, cfg, "TOP20", "smr")
+    assert o["TOP20_frac_area"] == pytest.approx(0.20, abs=0.002)

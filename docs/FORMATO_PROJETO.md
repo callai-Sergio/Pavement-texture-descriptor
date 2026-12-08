@@ -17,6 +17,9 @@ Resultados_v3/                          (ou Resultados_v3.tlproj = zip com o mes
     ├── espectro_terco_oitava.csv       L_tx média, desvio e n por banda (ISO 13473-4)
     ├── espectro_por_perfil.csv         L_tx por perfil e banda
     ├── psd_media.csv                   PSD 1D média no sentido da via (base do Hurst)
+    ├── psd_radial.csv                  PSD 2D radial da SF (base do Hurst 2D)
+    ├── TOP_psd_radial.csv              PSD 2D radial do topo da SF, corte 0,5·Sq (v3.6.0)
+    ├── TOP20_psd_radial.csv            idem, corte em Smr = 20 % (v3.6.0)
     ├── previa.npz                      z (float16) a cada 8 pontos e passo_mm
     ├── visualizacao.npz                dados só para o app (abaixo)
     └── erro.txt                        só se o cálculo falhou
