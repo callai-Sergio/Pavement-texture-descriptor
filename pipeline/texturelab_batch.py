@@ -70,6 +70,8 @@ Cadeias implementadas (todas sobre a grade em mm, eixo maior = sentido da via):
                                de Wolf da árvore de mudança do watershed em 5 % de Sz (= máximos regionais
                                de dinâmica >= 5 % de Sz, vizinhança de 8). SL5 (+ variantes de Spd e Spc com
                                poda de 1 % e 10 %, triagem) e MICRO (Spd, Spc). Spc por diferenças centrais.
+                               3.7.0: mesmas colunas com sufixo _sb (sem borda) excluindo os montes/vales cuja
+                               região após a poda toca a borda (convenção do MountainsMap).
   T  PSD do topo (3.6.0) ..... descritivo (Sun et al. 2025): SF nivelada cortada em c, z_topo = max(z − c, 0),
                                PSD radial como a R; TOP_: c = 0,5·Sq; TOP20_: c onde Smr = 20 %. RMS de
                                z_topo em 0,05–0,5 e 0,5–5 mm pela soma da PSD 2D.
@@ -105,7 +107,7 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage, signal
 
-VERSION = "3.6.0"
+VERSION = "3.7.0"
 FORMAT_VERSION = 1              # formato do projeto (projeto.json / visualizacao.npz)
 
 _trapz = getattr(np, "trapezoid", None) or np.trapz   # numpy < 2.0
@@ -164,7 +166,7 @@ NOMINAL_TO = [500, 400, 315, 250, 200, 160, 125, 100, 80, 63, 50, 40, 31.5, 25, 
 
 READ_CHUNK = 5_000_000          # pontos por bloco na leitura do LAZ
 BLOCK_CELLS = 4_000_000         # células por bloco nas estatísticas areais
-BYTES_PER_POINT = 40            # pico estimado de memória por ponto (v2: 32; +8 pela poda de Wolf, 3.6.0); ver "pico_memoria_processo_gb"
+BYTES_PER_POINT = 48            # pico estimado de memória por ponto (v2: 32; +8 pela poda de Wolf, 3.6.0; +8 bacias para a borda, 3.7.0); ver "pico_memoria_processo_gb"
 BASE_GB = 1.0                   # memória fixa por processo (Python, bibliotecas, buffers)
 
 
@@ -1006,17 +1008,37 @@ def _peak_dynamics(z, order, ny, nx):
     montes se encontram no ponto de sela s, o de pico mais baixo termina: dinâmica = z_pico − z_s.
     Devolve dyn (−1 onde não é pico; o pico global fica com −1 e é tratado fora) e a posição do pico
     global. Podar os montes de dinâmica < h, do menor para o maior, é a poda de Wolf da árvore de
-    mudança do watershed (ISO 25178-2): sobram exatamente os picos com dinâmica >= h."""
+    mudança do watershed (ISO 25178-2): sobram exatamente os picos com dinâmica >= h.
+    3.7.0: devolve também basin (para cada ponto, o máximo regional alcançado subindo sempre para o
+    vizinho mais alto, = bacia do watershed por fluxo) e mparent (para cada máximo que termina, o pico
+    do monte em que ele é incorporado na sela). Com isso sai a região de cada monte após a poda."""
     N = ny * nx
     par = np.full(N, -1, np.int32)
     top = np.empty(N, np.int32)                       # posto (rank em order) do pico de cada componente
     dyn = np.full(N, -1.0, np.float32)
+    basin = np.empty(N, np.int32)
+    mparent = np.full(N, -1, np.int32)
     for k in range(N):
         i = order[k]
         par[i] = i
         top[i] = k
         y = i // nx
         x = i - y * nx
+        best = -1                                     # vizinho já visitado mais alto (subida mais íngreme)
+        for dy in range(-1, 2):
+            yy = y + dy
+            if yy < 0 or yy >= ny:
+                continue
+            for dx in range(-1, 2):
+                if dy == 0 and dx == 0:
+                    continue
+                xx = x + dx
+                if xx < 0 or xx >= nx:
+                    continue
+                j = yy * nx + xx
+                if par[j] >= 0 and (best < 0 or z[j] > z[best]):
+                    best = j
+        basin[i] = i if best < 0 else basin[best]
         for dy in range(-1, 2):
             yy = y + dy
             if yy < 0 or yy >= ny:
@@ -1041,21 +1063,57 @@ def _peak_dynamics(z, order, ny, nx):
                 plo = order[top[lo]]
                 if plo != i:                          # monte já existente encontra um mais alto em i (sela)
                     dyn[plo] = z[plo] - z[i]
+                    # Destino da fusão = bacia do outro lado da sela (par i–vizinho), como no watershed
+                    # com poda: o monte é absorvido pelo motivo vizinho, que pode ser um monte significativo
+                    # mais baixo que o topo do componente.
+                    tgt = -1
+                    if _uf_find(par, basin[i]) == hi:
+                        tgt = basin[i]
+                    else:
+                        for ey in range(-1, 2):
+                            y2 = y + ey
+                            if y2 < 0 or y2 >= ny:
+                                continue
+                            for ex in range(-1, 2):
+                                x2 = x + ex
+                                if (ey == 0 and ex == 0) or x2 < 0 or x2 >= nx:
+                                    continue
+                                q = y2 * nx + x2
+                                if par[q] >= 0 and _uf_find(par, q) == hi and (tgt < 0 or z[q] > z[tgt]):
+                                    tgt = q
+                        tgt = basin[tgt]
+                    mparent[plo] = tgt
                 par[lo] = hi
-    return dyn, order[0]
+    return dyn, order[0], basin, mparent
 
 
-def significant_extrema(S: np.ndarray, h_list) -> tuple[np.ndarray, np.ndarray]:
+def significant_extrema(S: np.ndarray, h_list, edge: bool = False):
     """Posições (índice achatado) e dinâmicas dos máximos regionais de S. O máximo global recebe
-    dinâmica infinita. Os picos significativos para um limiar h são os de dinâmica >= h."""
+    dinâmica infinita. Os picos significativos para um limiar h são os de dinâmica >= h.
+    Com edge=True devolve também, para cada h de h_list, a máscara (sobre idx) dos montes significativos
+    cuja região após a poda toca a borda da área (3.7.0): a região de um monte é a união das bacias dos
+    máximos incorporados a ele; basta olhar as bacias dos pontos da borda."""
+    ny, nx = S.shape
     z = np.ascontiguousarray(S, dtype=np.float32).ravel()
     order = np.argsort(-z, kind="stable").astype(np.int32)
-    dyn, g = _peak_dynamics(z, order, S.shape[0], S.shape[1])
+    dyn, g, basin, mparent = _peak_dynamics(z, order, ny, nx)
     del order
     dyn[g] = np.inf
     hmin = min(h_list)
     idx = np.flatnonzero(dyn >= hmin)
-    return idx, dyn[idx].astype(np.float64)
+    if not edge:
+        return idx, dyn[idx].astype(np.float64)
+    border = np.unique(np.concatenate([basin[:nx], basin[-nx:], basin[::nx], basin[nx - 1::nx]]))
+    del basin
+    masks = {}
+    for h in h_list:
+        hit = set()
+        for m in border:                              # sobe na árvore de incorporação até um monte significativo
+            while dyn[m] < h:
+                m = mparent[m]
+            hit.add(int(m))
+        masks[h] = np.isin(idx, np.fromiter(hit, dtype=np.int64, count=len(hit)))
+    return idx, dyn[idx].astype(np.float64), masks
 
 
 def _laplacian_at(S: np.ndarray, idx: np.ndarray, dx: float) -> np.ndarray:
@@ -1074,8 +1132,10 @@ def feature_params(S: np.ndarray, dx: float, cfg: dict, pits: bool = True, varia
     Picos: máximos regionais (vizinhança de 8) de dinâmica >= limiar; vales: o mesmo em −z.
     Spd = picos / área avaliada; Spc = média de −½(∂²z/∂x² + ∂²z/∂y²) nos picos; S5p (S5v) = média das
     alturas dos F_n_top picos mais altos (vales mais fundos) em relação ao plano médio; S10z = S5p + S5v.
-    Variantes de robustez (Spd e Spc) com as podas de F_wolf_variants_pct. Picos perto da borda contam
-    normalmente; Spc só usa picos fora da última linha/coluna (diferenças centrais)."""
+    Variantes de robustez (Spd e Spc) com as podas de F_wolf_variants_pct.
+    Os campos sem sufixo contam todos os montes (vales), inclusive os que tocam a borda (como na 3.6.0).
+    3.7.0: os mesmos campos com sufixo _sb (sem borda) excluem os montes (vales) cuja região após a poda
+    toca a borda da área avaliada, como faz o MountainsMap (motivos de borda removidos)."""
     starts, rows = _row_blocks(S)
     zmax, zmin, tot, cnt = -np.inf, np.inf, 0.0, 0
     for a in starts:
@@ -1088,35 +1148,42 @@ def feature_params(S: np.ndarray, dx: float, cfg: dict, pits: bool = True, varia
     main = float(cfg["F_wolf_pct"])
     levels = [main] + ([float(p) for p in cfg["F_wolf_variants_pct"]] if variants else [])
     hs = {p: p / 100.0 * sz for p in levels}
+    ntop = int(cfg["F_n_top"])
     out = {"feat_poda_mm": hs[main]}
-    idx, dyn = significant_extrema(S, list(hs.values()))
+    idx, dyn, edge = significant_extrema(S, list(hs.values()), edge=True)
     lap = _laplacian_at(S, idx, dx)
     heights = S.ravel()[idx].astype(np.float64) - mean
-    for p in levels:
-        sel = dyn >= hs[p]
-        sfx = "" if p == main else f"_w{p:02.0f}"
-        out[f"Spd{sfx}"] = float(sel.sum() / area)
-        curv = -0.5 * lap[sel]
-        curv = curv[np.isfinite(curv)]
-        out[f"Spc{sfx}"] = float(curv.mean()) if curv.size else None
-        if p == main:
-            out["feat_n_picos"] = int(sel.sum())
-        if p == main and pits:
-            top = np.sort(heights[sel])[::-1][: int(cfg["F_n_top"])]
-            out["S5p"] = float(top.mean()) if top.size else None
-    del idx, dyn, lap, heights
+    for cb in (True, False):                                       # com borda (3.6), sem borda (MountainsMap)
+        tag = "" if cb else "_sb"
+        for p in levels:
+            sel = dyn >= hs[p]
+            if not cb:
+                sel &= ~edge[hs[p]]
+            sfx = ("" if p == main else f"_w{p:02.0f}") + tag
+            out[f"Spd{sfx}"] = float(sel.sum() / area)
+            curv = -0.5 * lap[sel]
+            curv = curv[np.isfinite(curv)]
+            out[f"Spc{sfx}"] = float(curv.mean()) if curv.size else None
+            if p == main:
+                out[f"feat_n_picos{tag}"] = int(sel.sum())
+            if p == main and pits:
+                top = np.sort(heights[sel])[::-1][:ntop]
+                out[f"S5p{tag}"] = float(top.mean()) if top.size else None
+    del idx, dyn, lap, heights, edge
     if pits:
         neg = np.negative(S, dtype=np.float32)
-        idx, dyn = significant_extrema(neg, [hs[main]])
+        idx, dyn, edge = significant_extrema(neg, [hs[main]], edge=True)
         depth = mean + neg.ravel()[idx].astype(np.float64)          # = mean − z (positivo)
         del neg
-        out["feat_n_vales"] = int(idx.size)
-        bot = np.sort(depth)[::-1][: int(cfg["F_n_top"])]
-        out["S5v"] = float(bot.mean()) if bot.size else None
-        if out.get("S5p") is not None and out["S5v"] is not None:
-            out["S10z"] = out["S5p"] + out["S5v"]
-    return out
-
+        for cb in (True, False):
+            tag = "" if cb else "_sb"
+            sel = np.ones(idx.size, bool) if cb else ~edge[hs[main]]
+            out[f"feat_n_vales{tag}"] = int(sel.sum())
+            bot = np.sort(depth[sel])[::-1][:ntop]
+            out[f"S5v{tag}"] = float(bot.mean()) if bot.size else None
+            if out.get(f"S5p{tag}") is not None and out[f"S5v{tag}"] is not None:
+                out[f"S10z{tag}"] = out[f"S5p{tag}"] + out[f"S5v{tag}"]
+    return {k: out[k] for k in sorted(out, key=lambda k: k.endswith("_sb"))}   # 3.6 primeiro, _sb depois
 
 # ======================================================================================
 # PSD do topo da superfície (3.6.0, descritivo; Sun et al. 2025)
@@ -1236,7 +1303,8 @@ def chain_areal(zbox: list, dx: float, cfg: dict, extras: dict | None = None,
     del SL
 
     out.update(micro)                                                  # mesma ordem de colunas da v1
-    out.update(v36)                                                    # colunas novas sempre depois
+    out.update({k: v for k, v in v36.items() if not k.endswith("_sb")})  # colunas novas sempre depois
+    out.update({k: v for k, v in v36.items() if k.endswith("_sb")})      # 3.7.0: sem borda, no fim
     return out
 
 

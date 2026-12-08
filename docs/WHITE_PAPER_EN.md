@@ -40,7 +40,7 @@ The script replaces the calculations of the Streamlit TextureLab app with a sing
 | 3D g-factor (v3.3.0) | analogue of DIN ISO 10844 Annex B | Descriptive, no standard |
 | Robust skewness: trimmed Ssk and Bowley (v3.5.0) | — | Descriptive, no standard; Ssk stays the normative value |
 | Wavelet energies and anisotropy (v3.2.0) | — | Descriptive, no standard |
-| Spd, Spc, S5p, S5v, S10z (v3.6.0) | ISO 25178-2, Wolf pruning 5 % of Sz | Conforming definition; not yet checked against a reference implementation. MICRO provisional |
+| Spd, Spc, S5p, S5v, S10z (v3.6.0; `_sb` v3.7.0) | ISO 25178-2, Wolf pruning 5 % of Sz | Checked against surfalize and MountainsLab (v3.7.0); `_sb` = MountainsMap edge convention. MICRO provisional |
 | PSD of the surface top, `TOP_` and `TOP20_` (v3.6.0) | — | Descriptive, no standard (Sun et al. 2025) |
 
 **g-factor and skewness (v3.2.0):** per DIN ISO 10844:2024-11, clause 5.3.2 and Annex B, per 100 mm segment of the MPD profile (ISO 13473-1 processing without low-pass, zero mean); z_mid = (z_max + z_min)/2 and g = cumulative distribution where z_mid crosses the bearing area curve; mean of the segments per measuring point (`g_factor_media`). The skewness of 5.3.2 is the per-segment Rsk (ISO 13473-2), mean in `perfil_Rsk_media`. Clause 5.3.3 asks for bands from 5 to 100 mm; with ~257 mm scans and l ≥ 12·λ (ISO 13473-4) only bands up to 20 mm are reachable.
@@ -230,10 +230,10 @@ The script reaches the same result without building the segmentation map. It vis
 | `Spd_w01`, `Spd_w10`, `Spc_w01`, `Spc_w10` | Spd and Spc with pruning at 1 % and 10 % of Sz (robustness check) | | SL5 |
 
 - **Curvature:** central second differences (3 points) on the native 0.011 mm grid. Spc therefore includes the fine texture on top of each peak; on MICRO, which has no S-filter, it is close to the sensor noise. On the 80 scans of `Resultados_v3.6` the median SL5_Spc is 80 1/mm (radius of curvature about 12 µm), with a tail up to 2,300 1/mm.
-- **Edges:** the evaluation area already excludes the 5 mm margin (0.5 mm for MICRO). Peaks near its border count normally; Spc leaves out peaks on the outermost row or column.
+- **Edges:** the evaluation area already excludes the 5 mm margin (0.5 mm for MICRO). In the fields without suffix, peaks near its border count normally; Spc leaves out peaks on the outermost row or column. Since v3.7.0 every field also exists with the suffix `_sb` (e.g. `SL5_Spd_sb`): a significant peak (pit) is left out when its hill (dale) after pruning touches the border, as MountainsMap does by default. The hill is the union of the steepest-ascent basins merged into it, each insignificant hill going to the motif across its lowest saddle. On a 25 mm crop `_sb` lowers Spd by about half; on the full scans the share of border motifs is much smaller.
 - **Threshold:** 5 % of Sz depends on the single highest and lowest points. A spike left in SL5 raises Sz and prunes more peaks; the 1 % and 10 % variants show how much that matters.
 - **Control fields:** `*_feat_poda_mm` (threshold in mm), `*_feat_n_picos`, `SL5_feat_n_vales`.
-- **Validation still open:** Spd and Spc are sensitive to the S-filter, the pruning and the neighbourhood. Before use in a publication, 2 or 3 scans should be compared with a reference implementation (MountainsMap or the ISO 25178-71 softgauges) with the same settings.
+- **Validation (v3.7.0):** on 25 mm crops of three scans the fields without suffix equal surfalize 0.19.2 with `exclude_edge=False`, and the `_sb` fields equal surfalize with `exclude_edge=True`, which on the A9 PA08 crop gave the same Spd, Spc and S10z as MountainsLab Premium (Wolf pruning 5 % of Sz, edge motifs removed). Spc is driven by the 0.011 mm grid: with an S-filter of 0.1 mm it drops 3–7 times, with 0.25 mm 8–19 times; Spd and S5p hardly change.
 
 ### 3.11 PSD of the surface top (descriptive, v3.6.0)
 

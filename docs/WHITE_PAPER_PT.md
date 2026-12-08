@@ -40,7 +40,7 @@ O script substitui o cálculo do aplicativo Streamlit TextureLab por um núcleo 
 | g-factor 3D (v3.3.0) | análogo do Anexo B da DIN ISO 10844 | Descritivo, sem norma |
 | Assimetria robusta: Ssk aparado e Bowley (v3.5.0) | — | Descritivo, sem norma; o Ssk continua sendo o valor normativo |
 | Energias e anisotropia por ondaletas (v3.2.0) | — | Descritivo, sem norma |
-| Spd, Spc, S5p, S5v, S10z (v3.6.0) | ISO 25178-2, poda de Wolf em 5 % de Sz | Definição conforme; ainda não conferido contra uma implementação de referência. MICRO provisório |
+| Spd, Spc, S5p, S5v, S10z (v3.6.0; `_sb` v3.7.0) | ISO 25178-2, poda de Wolf em 5 % de Sz | Conferido com surfalize e MountainsLab (v3.7.0); `_sb` = convenção de borda do MountainsMap. MICRO provisório |
 | PSD do topo da superfície, `TOP_` e `TOP20_` (v3.6.0) | — | Descritivo, sem norma (Sun et al. 2025) |
 
 **g-factor e assimetria (v3.2.0):** conforme a DIN ISO 10844:2024-11, cláusula 5.3.2 e Anexo B, por segmento de 100 mm do perfil do MPD (processamento da ISO 13473-1 sem passa-baixa, média zero); z_mid = (z_max + z_min)/2 e g = distribuição cumulativa onde z_mid cruza a curva de Abbott; média dos segmentos por ponto de medição (`g_factor_media`). A assimetria da 5.3.2 é o Rsk por segmento (ISO 13473-2), média em `perfil_Rsk_media`. O espectro da 5.3.3 pede bandas de 5 a 100 mm; com varreduras de ~257 mm e l ≥ 12·λ (ISO 13473-4) só as bandas até 20 mm são alcançáveis.
@@ -230,10 +230,10 @@ O script chega ao mesmo resultado sem montar o mapa de segmentação. Ele percor
 | `Spd_w01`, `Spd_w10`, `Spc_w01`, `Spc_w10` | Spd e Spc com poda em 1 % e 10 % de Sz (robustez) | | SL5 |
 
 - **Curvatura:** segundas diferenças centrais (3 pontos) na grade nativa de 0,011 mm. Por isso o Spc inclui a textura fina no topo de cada pico; na MICRO, que não tem S-filter, fica próximo do ruído do sensor. Nos 80 scans da `Resultados_v3.6` a mediana de SL5_Spc é 80 1/mm (raio de curvatura de cerca de 12 µm), com cauda até 2.300 1/mm.
-- **Bordas:** a área avaliada já exclui a margem de 5 mm (0,5 mm na MICRO). Picos perto da borda contam normalmente; o Spc deixa de fora os picos na última linha ou coluna.
+- **Bordas:** a área avaliada já exclui a margem de 5 mm (0,5 mm na MICRO). Nos campos sem sufixo, picos perto da borda contam normalmente; o Spc deixa de fora os picos na última linha ou coluna. Desde a v3.7.0 cada campo existe também com o sufixo `_sb` (ex.: `SL5_Spd_sb`): um pico (vale) significativo fica de fora quando o seu monte (vale) após a poda toca a borda, como o MountainsMap faz por padrão. O monte é a união das bacias de subida mais íngreme incorporadas a ele, cada monte não significativo indo para o motivo do outro lado da sua sela mais alta. Num recorte de 25 mm o `_sb` reduz o Spd a cerca da metade; nos scans inteiros a fração de motivos de borda é bem menor.
 - **Limiar:** 5 % de Sz depende de um único ponto mais alto e um mais baixo. Um spike que sobrar na SL5 aumenta o Sz e poda mais picos; as variantes de 1 % e 10 % mostram o quanto isso pesa.
 - **Campos de controle:** `*_feat_poda_mm` (limiar em mm), `*_feat_n_picos`, `SL5_feat_n_vales`.
-- **Validação em aberto:** Spd e Spc são sensíveis ao S-filter, à poda e à vizinhança. Antes de usar numa publicação, comparar 2 ou 3 scans com uma implementação de referência (MountainsMap ou softgauges da ISO 25178-71) com a mesma configuração.
+- **Validação (v3.7.0):** em recortes de 25 mm de três scans os campos sem sufixo são iguais ao surfalize 0.19.2 com `exclude_edge=False`, e os campos `_sb` iguais ao surfalize com `exclude_edge=True`, que no recorte do A9 PA08 deu os mesmos Spd, Spc e S10z do MountainsLab Premium (poda de Wolf 5 % de Sz, motivos de borda removidos). O Spc é dominado pela grade de 0,011 mm: com S-filter de 0,1 mm cai 3–7 vezes, com 0,25 mm 8–19 vezes; Spd e S5p quase não mudam.
 
 ### 3.11 PSD do topo da superfície (descritivo, v3.6.0)
 
