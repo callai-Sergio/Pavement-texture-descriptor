@@ -9,6 +9,21 @@
 ### Changed
 - `servidor.sh` default output folder and the viewer's help text point to `Resultados_v3.6` (3.7.0: `Resultados_v3.7`).
 
+## [3.7.1] - 2026-12-08
+
+### Added
+- **Micro-texture MPD** (descriptive, following Zuniga-Garcia & Prozzi 2019, TRR 2673(1), who computed MPD on the micro-filtered profile): the ISO 13473-1 MPD algorithm (slope suppression per baseline, two halves, mean of the two peaks minus the baseline mean) on the MICRO surface (the same surface as the `MICRO_*` areal parameters: F plane, L 0.5 mm, no digital S-filter, border margin L removed). Profiles are native rows along the road, one every 0.5 mm across (the centre row of each 0.5 mm strip of chain A); no lateral averaging, 0.5 mm resampling, low-pass or spike removal, which at 1/100 scale would fall below two pixels or erase the micro-texture. Baselines are contiguous and centred as in chain A.
+  - `MPD_MICRO_b1`: baseline 1.0 mm (= 2 × the 0.5 mm upper wavelength, the 100 mm / 50 mm ratio of ISO 13473-1).
+  - `MPD_MICRO_b2`: baseline 2.0 mm (robustness variant).
+  - `n_baselines_MICRO`: valid 1.0 mm baselines; a baseline is invalid when more than 10 % of its samples were dropouts in the original LAZ (the mask is taken before the gaps are filled).
+  - `dropout_MICRO`: share of dropout samples in the extracted profiles.
+  - Written after all other columns. Configuration `M_baselines_mm`, `M_profile_spacing_mm`, `M_max_dropout_frac`, `M_S_mm` (optional extra Gaussian S-filter for these profiles only; default none).
+- Viewer group "Micro-texture MPD" (EN/DE/PT); Excel exporter columns and legend.
+- Test: on a sinusoid with a strong ramp the result equals an independent ISO 13473-1 reference (np.polyfit per baseline) and does not depend on the ramp; baselines with more than 10 % dropout are left out.
+
+### Changed
+- Calculation core 3.7.1. Every 3.7.0 column (and so every 3.6.0 column) is computed by unchanged code (synthetic 6000 × 600 scan: 224 of 224 old values identical). Results need recomputing for the new columns (`Resultados_v3.7.1`); `servidor.sh` default output folder updated.
+
 ## [3.7.0] - 2026-12-08
 
 ### Added

@@ -86,6 +86,10 @@ def test_results_and_viewer_data(project):
     for k in ("SL5_Spd_sb", "SL5_Spc_sb", "SL5_S5p_sb", "SL5_S10z_sb", "MICRO_Spd_sb"):
         assert r.get(k) is not None and np.isfinite(r[k]), k
     assert r["SL5_feat_n_picos_sb"] <= r["SL5_feat_n_picos"]
+    for k in ("MPD_MICRO_b1", "MPD_MICRO_b2"):                            # 3.7.1: MPD micro, no fim
+        assert r.get(k) is not None and 0 < r[k] < r["MPD"], k
+    assert r["n_baselines_MICRO"] > 0 and 0 <= r["dropout_MICRO"] <= 1
+    assert keys.index("SL5_Spd_sb") < keys.index("MPD_MICRO_b1") < keys.index("dropout_MICRO")
     with np.load(od / "visualizacao.npz", allow_pickle=False) as v:
         assert int(v["versao_formato"]) == tb.FORMAT_VERSION
         for ch in ("SF", "SL5", "MICRO"):
@@ -457,3 +461,37 @@ def test_top_psd_band_rms_and_cut():
     rng = np.random.default_rng(0)
     o, _ = tb.top_psd(rng.normal(size=(600, 600)).astype(np.float32), dx, cfg, "TOP20", "smr")
     assert o["TOP20_frac_area"] == pytest.approx(0.20, abs=0.002)
+
+
+def test_micro_mpd_sinusoid_ramp_and_dropout():
+    """MPD micro (3.7.1): senoide de amplitude A com período inteiro em cada meia base -> MSD = A,
+    independente de rampa; bases com > 10 % de dropout ficam de fora; S-filter opcional atenua."""
+    dx, nx, ny = 0.01, 1000, 9
+    x = np.arange(nx) * dx
+    A = 0.02
+    z = A * np.sin(2 * np.pi * x / 0.25) + 0.3 * x              # λ = 0,25 mm + rampa forte
+    S = np.broadcast_to(z, (ny, nx)).astype(np.float32)
+    rows = np.arange(ny)
+    drop = np.zeros((ny, nx), bool)
+    cfg = tb.load_config(None)
+    o = tb.micro_mpd(S, drop, rows, dx, cfg)
+    for k, npts in (("MPD_MICRO_b1", 100), ("MPD_MICRO_b2", 200)):  # referência: ISO 13473-1 com polyfit
+        t = np.arange(npts)
+        ref = []
+        for b in range(nx // npts):
+            seg = z[b * npts:(b + 1) * npts]
+            seg = seg - np.polyval(np.polyfit(t, seg, 1), t)
+            ref.append((seg[:npts // 2].max() + seg[npts // 2:].max()) / 2 - seg.mean())
+        assert o[k] == pytest.approx(np.mean(ref), rel=1e-6)
+        assert o[k] == pytest.approx(A, rel=0.05)                # a rampa sai; sobra ~A
+    o0 = tb.micro_mpd((S - 0.3 * x).astype(np.float32), drop, rows, dx, cfg)
+    assert o0["MPD_MICRO_b1"] == pytest.approx(o["MPD_MICRO_b1"], rel=1e-4)   # independe da rampa
+    assert o["n_baselines_MICRO"] == ny * 10 and o["dropout_MICRO"] == 0.0
+    drop[0, :50] = True                                          # 1ª base da linha 0: 50 % dropout
+    drop[1, 100:105] = True                                      # 2ª base da linha 1: 5 % (fica)
+    o2 = tb.micro_mpd(S, drop, rows, dx, cfg)
+    assert o2["n_baselines_MICRO"] == ny * 10 - 1
+    assert o2["dropout_MICRO"] == pytest.approx(55 / (ny * nx))
+    cfg["M_S_mm"] = 0.3                                          # S = 1,2·λ: transmissão ~37 %
+    o3 = tb.micro_mpd(S, np.zeros_like(drop), rows, dx, cfg)
+    assert 0.3 * A < o3["MPD_MICRO_b1"] < 0.45 * A

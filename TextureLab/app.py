@@ -85,12 +85,15 @@ for _sb in ("", "_sb"):                      # _sb: sem borda, como o MountainsM
 for _p in ("TOP", "TOP20"):
     for _k in ("corte_mm", "rms_micro", "rms_macro"):
         UNITS[f"{_p}_{_k}"] = "mm"
+UNITS["MPD_MICRO_b1"] = UNITS["MPD_MICRO_b2"] = "mm"   # MPD da microtextura (núcleo 3.7.1)
 for _c in ("SF", "SL5"):
     UNITS[f"{_c}_g3D_pct"] = "%"
     UNITS[f"{_c}_g3D_desvio"] = "%"
 
 PARAM_GROUPS = {
     "chainA": ["MPD", "MPD_desvio", "A_n_segmentos_validos"],
+    # MPD sobre a superfície MICRO, bases de 1 e 2 mm (núcleo 3.7.1, descritivo)
+    "mpd_micro": ["MPD_MICRO_b1", "MPD_MICRO_b2", "n_baselines_MICRO", "dropout_MICRO"],
     "iso10844": ["g_factor_media", "g_factor_desvio", "perfil_Rsk_media"],
     "profile": ["perfil_Rq_media", "perfil_Rsk_media", "perfil_Rku_media", "perfil_Rk_media",
                             "perfil_Rpk_media", "perfil_Rvk_media", "perfil_Rmr1_media", "perfil_Rmr2_media"],

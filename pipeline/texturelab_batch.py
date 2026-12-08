@@ -72,6 +72,10 @@ Cadeias implementadas (todas sobre a grade em mm, eixo maior = sentido da via):
                                poda de 1 % e 10 %, triagem) e MICRO (Spd, Spc). Spc por diferenças centrais.
                                3.7.0: mesmas colunas com sufixo _sb (sem borda) excluindo os montes/vales cuja
                                região após a poda toca a borda (convenção do MountainsMap).
+  M  MPD micro (3.7.1) ...... descritivo (Zuniga-Garcia & Prozzi 2019): algoritmo do MPD da ISO 13473-1 sobre
+                               a superfície MICRO, em linhas nativas ao longo da via a cada 0,5 mm (sem média
+                               lateral, reamostragem, passa-baixa nem spikes, que apagariam a microtextura);
+                               bases de 1 mm (b1 = 2 × 0,5 mm) e 2 mm (b2); base inválida com > 10 % de dropout.
   T  PSD do topo (3.6.0) ..... descritivo (Sun et al. 2025): SF nivelada cortada em c, z_topo = max(z − c, 0),
                                PSD radial como a R; TOP_: c = 0,5·Sq; TOP20_: c onde Smr = 20 %. RMS de
                                z_topo em 0,05–0,5 e 0,5–5 mm pela soma da PSD 2D.
@@ -107,7 +111,7 @@ import numpy as np
 import pandas as pd
 from scipy import ndimage, signal
 
-VERSION = "3.7.0"
+VERSION = "3.7.1"
 FORMAT_VERSION = 1              # formato do projeto (projeto.json / visualizacao.npz)
 
 _trapz = getattr(np, "trapezoid", None) or np.trapz   # numpy < 2.0
@@ -137,6 +141,11 @@ CFG = {
     "F_wolf_pct": 5.0,              # poda de Wolf em % de Sz (ISO 25178-3: 5 %)
     "F_wolf_variants_pct": (1.0, 10.0),   # variantes de robustez de Spd e Spc (só SL5)
     "F_n_top": 5,                   # S5p / S5v: n picos mais altos / vales mais fundos
+    # MPD da microtextura (3.7.1, descritivo; Zuniga-Garcia & Prozzi 2019): superfície MICRO
+    "M_baselines_mm": (1.0, 2.0),   # b1 = 2 × 0,5 mm (razão 100/50 da ISO 13473-1), b2 = robustez
+    "M_profile_spacing_mm": 0.5,    # um perfil (linha nativa) a cada 0,5 mm, como as faixas do MPD
+    "M_max_dropout_frac": 0.10,     # base inválida com > 10 % de dropout no LAZ original
+    "M_S_mm": None,                 # S-filter gaussiano extra (mm) só para o MPD_MICRO; None = sem
     # PSD do topo (3.6.0, descritivo; Sun et al. 2025): superfície SF
     "T_cut_sq": 0.5,                # TOP_: corte c = 0,5·Sq acima da média
     "T20_smr_pct": 20.0,            # TOP20_: corte onde Smr = 20 %
@@ -1186,6 +1195,64 @@ def feature_params(S: np.ndarray, dx: float, cfg: dict, pits: bool = True, varia
     return {k: out[k] for k in sorted(out, key=lambda k: k.endswith("_sb"))}   # 3.6 primeiro, _sb depois
 
 # ======================================================================================
+# MPD da microtextura (3.7.1, descritivo; Zuniga-Garcia & Prozzi 2019)
+# ======================================================================================
+def micro_mpd(S: np.ndarray, drop: np.ndarray, rows: np.ndarray, dx: float, cfg: dict) -> dict:
+    """MPD da microtextura (Zuniga-Garcia & Prozzi 2019, TRR 2673(1)): algoritmo da ISO 13473-1 sobre a
+    superfície MICRO com bases escaladas (b1 = 1 mm = 2 × 0,5 mm, como 100/50 mm; b2 = 2 mm).
+    S: superfície MICRO (sem NaN); rows: linhas usadas como perfis (ao longo do eixo 1, sentido da via);
+    drop: máscara de dropout do LAZ original nessas linhas [len(rows), S.shape[1]].
+    Em cada base (contígua, centralizada como na cadeia A): rampa removida por mínimos quadrados,
+    MSD = média dos picos das duas metades − média da base. MPD = média das bases válidas de todos os perfis.
+    Sem média lateral, reamostragem, passa-baixa ou spikes (escalados, cairiam abaixo de 2 pixels).
+    cfg["M_S_mm"] (opcional): gaussiano S extra aplicado só nos perfis usados."""
+    n = S.shape[1]
+    s_mm = cfg.get("M_S_mm")
+    if s_mm:
+        sig = ALPHA_G * s_mm / np.sqrt(2 * np.pi) / dx
+        hw = int(np.ceil(4 * sig))
+    out = {}
+    n_valid_b1 = 0
+    for j, base in enumerate(cfg["M_baselines_mm"]):
+        npts = 2 * max(1, int(round(base / (2 * dx))))           # par: duas metades iguais
+        nb = n // npts
+        tag = f"MPD_MICRO_b{j + 1}"
+        if nb == 0:
+            out[tag] = float("nan")
+            continue
+        a0 = (n - nb * npts) // 2
+        half = npts // 2
+        t = np.arange(npts, dtype=np.float64)
+        t -= t.mean()
+        tt = float((t ** 2).sum())
+        tot, cnt = 0.0, 0
+        for r0 in range(0, len(rows), 64):
+            rr = rows[r0:r0 + 64]
+            if s_mm:
+                P = np.stack([ndimage.gaussian_filter(
+                    S[max(0, r - hw): r + hw + 1].astype(np.float64), sig, mode="reflect", truncate=4.0
+                )[r - max(0, r - hw)] for r in rr])
+            else:
+                P = S[rr].astype(np.float64)
+            seg = P[:, a0:a0 + nb * npts].reshape(-1, npts)
+            ok = drop[r0:r0 + 64, a0:a0 + nb * npts].reshape(-1, npts).mean(axis=1) <= cfg["M_max_dropout_frac"]
+            seg = seg[ok]
+            if seg.size == 0:
+                continue
+            seg = seg - seg.mean(axis=1, keepdims=True)
+            seg = seg - ((seg @ t) / tt)[:, None] * t[None, :]           # supressão de rampa
+            msd = (seg[:, :half].max(axis=1) + seg[:, half:].max(axis=1)) / 2.0 - seg.mean(axis=1)
+            tot += float(msd.sum())
+            cnt += int(msd.size)
+        out[tag] = tot / cnt if cnt else float("nan")
+        if j == 0:
+            n_valid_b1 = cnt
+    out["n_baselines_MICRO"] = int(n_valid_b1)
+    out["dropout_MICRO"] = float(drop.mean()) if drop.size else float("nan")
+    return out
+
+
+# ======================================================================================
 # PSD do topo da superfície (3.6.0, descritivo; Sun et al. 2025)
 # ======================================================================================
 def top_psd(SF: np.ndarray, dx: float, cfg: dict, prefix: str, cut: str) -> tuple[dict, pd.DataFrame]:
@@ -1249,10 +1316,16 @@ def chain_areal(zbox: list, dx: float, cfg: dict, extras: dict | None = None,
     """Recebe a grade dentro de uma lista (zbox) para poder liberá-la no meio do cálculo.
     Ordem: MICRO primeiro (usa Z), depois SF e SL5; nunca mais de ~3 grades na memória.
     'extras' (opcional) recebe curvas de Abbott, histogramas e prévias filtradas para o app."""
-    Z = fill_nan(zbox.pop())
+    Z = zbox.pop()
+    # MPD micro (3.7.1): perfis = linhas nativas a cada 0,5 mm (centro de cada faixa) dentro da margem mu;
+    # a máscara de dropout vem da grade original, antes do preenchimento
+    mu = int(np.ceil(cfg["S_L_micro_mm"] / dx))
+    km = int(np.ceil(cfg["M_profile_spacing_mm"] / dx - 1e-9))
+    m_rows = np.arange((Z.shape[0] - 2 * mu) // km) * km + (km - 1) // 2
+    m_drop = ~np.isfinite(Z[m_rows + mu, mu:-mu])
+    Z = fill_nan(Z)
 
     # MICRO: F = plano, L = 0,5 mm
-    mu = int(np.ceil(cfg["S_L_micro_mm"] / dx))
     P = remove_plane(Z, dx)
     MI = gauss(P, cfg["S_L_micro_mm"], dx)
     np.subtract(P, MI, out=MI)                                         # MI = P - gauss(P)
@@ -1264,6 +1337,8 @@ def chain_areal(zbox: list, dx: float, cfg: dict, extras: dict | None = None,
     micro.update({f"MICRO_{k}": v for k, v in acf_params(win, dx, cfg["S_acf_threshold"]).items()})
     v36 = {}                                                           # colunas 3.6.0, gravadas no fim
     v36.update({f"MICRO_{k}": v for k, v in feature_params(c, dx, cfg, pits=False, variants=False).items()})
+    v371 = micro_mpd(c, m_drop, m_rows, dx, cfg)                      # 3.7.1, gravadas por último
+    del m_drop
     micro["MICRO_status"] = ("PROVISORIO: banda ~0,05–0,5 mm, sem S-filter digital (limite óptico do 3dT "
                              "desconhecido), razão L/S fora da Tab. 1 da ISO 25178-3")
     del c, win, MI
@@ -1305,6 +1380,7 @@ def chain_areal(zbox: list, dx: float, cfg: dict, extras: dict | None = None,
     out.update(micro)                                                  # mesma ordem de colunas da v1
     out.update({k: v for k, v in v36.items() if not k.endswith("_sb")})  # colunas novas sempre depois
     out.update({k: v for k, v in v36.items() if k.endswith("_sb")})      # 3.7.0: sem borda, no fim
+    out.update(v371)                                                   # 3.7.1: MPD micro, no fim
     return out
 
 

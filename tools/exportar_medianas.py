@@ -72,6 +72,11 @@ TOP = [(f"{p}_{k}", f"{p} {k}", u, d.format(cut=c), "top PSD")
                        ("frac_area", "-", "Area fraction above the cut ({cut})"),
                        ("rms_micro", "mm", "RMS of z_top, 0.05-0.5 mm, from the radial 2D PSD ({cut})"),
                        ("rms_macro", "mm", "RMS of z_top, 0.5-5 mm, from the radial 2D PSD ({cut})"))]
+# 3.7.1: MPD of the MICRO surface (Zuniga-Garcia & Prozzi 2019), descriptive
+MICRO_MPD = [("MPD_MICRO_b1", "MPD b1", "mm", "MPD algorithm (ISO 13473-1) on the MICRO surface, baseline 1 mm", "MICRO MPD"),
+             ("MPD_MICRO_b2", "MPD b2", "mm", "MPD algorithm (ISO 13473-1) on the MICRO surface, baseline 2 mm", "MICRO MPD"),
+             ("n_baselines_MICRO", "n baselines", "-", "Valid 1 mm baselines (dropout <= 10 %)", "MICRO MPD"),
+             ("dropout_MICRO", "dropout", "-", "Share of dropout samples in the MICRO MPD profiles", "MICRO MPD")]
 LAMBDA_GRID = np.logspace(np.log10(0.025), np.log10(80.0), 61)          # λ comum para as PSD (mm)
 
 
@@ -143,7 +148,7 @@ def main():
                 continue
             name = f"{ch} | {k.replace('_pct', '').replace('P90_P70', 'P90/P70')} [{u}]"
             cols.append((name, f"{ch}_{k}")); legend.append((name, f"3D {ch}", f"{ch}_{k}", d))
-    for k, short, u, d, kind in HURST + TOP:
+    for k, short, u, d, kind in HURST + TOP + MICRO_MPD:
         name = f"{kind} | {short} [{u}]"
         cols.append((name, k)); legend.append((name, kind, k, d))
     present = [(name, c) for name, c in cols if c in s]
