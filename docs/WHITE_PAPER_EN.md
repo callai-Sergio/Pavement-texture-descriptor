@@ -2,7 +2,7 @@
 
 Batch computation of pavement texture descriptors from 3dT scans
 
-Version 3.5.0 · 10 Nov 2026 · Sergio Callai
+Version 3.6.0 · 8 Dec 2026 · Sergio Callai
 
 > The three diagrams of the online version (processing flow, MSD schematic and material ratio curve) cannot be exported to Markdown; they are described in text here. File and field names are in Portuguese, as written by the script.
 
@@ -17,6 +17,7 @@ Version 3.5.0 · 10 Nov 2026 · Sergio Callai
 - **Hurst exponent and fractal dimension:** descriptive, from the slope of the power spectrum, fitted separately for micro- and macrotexture; from v3.3.0 also in 2D, from the radial PSD of the surface.
 - **Height percentiles and 3D g-factor (v3.3.0):** P50/P70/P90/P95 and P90/P70 per areal surface; the Annex B g-factor applied to the surface. Descriptive.
 - **Filter verification (v3.4.0):** every filter of the pipeline is checked against the transmission its standard prescribes.
+- **Feature parameters and top-of-surface PSD (v3.6.0):** Spd, Spc, S5p, S5v and S10z (ISO 25178-2, Wolf pruning at 5 % of Sz) on SL5 and MICRO, and the PSD of the part of the SF surface above a cut plane (Sun et al. 2025). Added for the study of texture and friction.
 
 The script was checked against synthetic signals with known answers and against the real file B6 MP1 (SMA 11): MPD = 0.819 mm, in 70 s per file on a single CPU. Microtexture results are flagged as provisional until the optical resolution of the 3dT is known.
 
@@ -39,6 +40,8 @@ The script replaces the calculations of the Streamlit TextureLab app with a sing
 | 3D g-factor (v3.3.0) | analogue of DIN ISO 10844 Annex B | Descriptive, no standard |
 | Robust skewness: trimmed Ssk and Bowley (v3.5.0) | — | Descriptive, no standard; Ssk stays the normative value |
 | Wavelet energies and anisotropy (v3.2.0) | — | Descriptive, no standard |
+| Spd, Spc, S5p, S5v, S10z (v3.6.0) | ISO 25178-2, Wolf pruning 5 % of Sz | Conforming definition; not yet checked against a reference implementation. MICRO provisional |
+| PSD of the surface top, `TOP_` and `TOP20_` (v3.6.0) | — | Descriptive, no standard (Sun et al. 2025) |
 
 **g-factor and skewness (v3.2.0):** per DIN ISO 10844:2024-11, clause 5.3.2 and Annex B, per 100 mm segment of the MPD profile (ISO 13473-1 processing without low-pass, zero mean); z_mid = (z_max + z_min)/2 and g = cumulative distribution where z_mid crosses the bearing area curve; mean of the segments per measuring point (`g_factor_media`). The skewness of 5.3.2 is the per-segment Rsk (ISO 13473-2), mean in `perfil_Rsk_media`. Clause 5.3.3 asks for bands from 5 to 100 mm; with ~257 mm scans and l ≥ 12·λ (ISO 13473-4) only bands up to 20 mm are reachable.
 
@@ -211,6 +214,39 @@ Orthonormal discrete wavelet transform (Daubechies db4, periodisation); the ener
 
 Per octave, so not comparable 1:1 with the third-octave spectrum (one octave holds three bands, ≈ +4.8 dB).
 
+### 3.10 Feature parameters (ISO 25178-2, v3.6.0)
+
+Feature parameters describe individual peaks and pits instead of the height distribution. ISO 25178-2 segments the surface into hills (watershed) and merges the insignificant ones by Wolf pruning: the hill with the smallest height above its lowest saddle is merged into its neighbour, again and again, until every remaining hill is at least the threshold high. The threshold is 5 % of Sz of the same surface.
+
+The script reaches the same result without building the segmentation map. It visits the grid points from highest to lowest and joins neighbouring points (8-neighbourhood) into hills. When two hills meet at a saddle point, the one with the lower peak ends there; its **dynamic** is the height of its peak above that saddle. A peak is significant when its dynamic is at least the threshold, which is exactly what remains after Wolf pruning. The highest peak never ends and is always significant. Pits are the same procedure on −z. A test checks the dynamics against a brute-force search on a random surface.
+
+| Field | Definition | Unit | Surfaces |
+| --- | --- | --- | --- |
+| `Spd` | significant peaks per unit area | 1/mm² | SL5, MICRO |
+| `Spc` | mean of −½(∂²z/∂x² + ∂²z/∂y²) at the significant peaks | 1/mm | SL5, MICRO |
+| `S5p` | mean height of the 5 highest significant peaks, above the mean plane | mm | SL5 |
+| `S5v` | mean depth of the 5 deepest significant pits, below the mean plane | mm | SL5 |
+| `S10z` | S5p + S5v | mm | SL5 |
+| `Spd_w01`, `Spd_w10`, `Spc_w01`, `Spc_w10` | Spd and Spc with pruning at 1 % and 10 % of Sz (robustness check) | | SL5 |
+
+- **Curvature:** central second differences (3 points) on the native 0.011 mm grid. Spc therefore includes the fine texture on top of each peak; on MICRO, which has no S-filter, it is close to the sensor noise. On the 80 scans of `Resultados_v3.6` the median SL5_Spc is 80 1/mm (radius of curvature about 12 µm), with a tail up to 2,300 1/mm.
+- **Edges:** the evaluation area already excludes the 5 mm margin (0.5 mm for MICRO). Peaks near its border count normally; Spc leaves out peaks on the outermost row or column.
+- **Threshold:** 5 % of Sz depends on the single highest and lowest points. A spike left in SL5 raises Sz and prunes more peaks; the 1 % and 10 % variants show how much that matters.
+- **Control fields:** `*_feat_poda_mm` (threshold in mm), `*_feat_n_picos`, `SL5_feat_n_vales`.
+- **Validation still open:** Spd and Spc are sensitive to the S-filter, the pruning and the neighbourhood. Before use in a publication, 2 or 3 scans should be compared with a reference implementation (MountainsMap or the ISO 25178-71 softgauges) with the same settings.
+
+### 3.11 PSD of the surface top (descriptive, v3.6.0)
+
+The rubber touches the upper part of the texture first. Following Sun et al. (2025), the SF surface is cut by a plane above the mean and the PSD is computed only for what lies above it:
+
+1. SF surface without the 5 mm margin, levelled (mean plane z = 0).
+2. Cut height c: `TOP_` uses c = 0.5 · Sq; `TOP20_` uses the height at which Smr = 20 % (the 20 % highest part of the area, similar to Kanafi, cited in Mao et al. 2025).
+3. z_top = max(z − c, 0).
+4. Radial 2D PSD of z_top with the same tiles, window and bins as section 3.7 (`TOP_psd_radial.csv`, `TOP20_psd_radial.csv`).
+5. RMS of z_top in the micro (0.05–0.5 mm) and macro (0.5–5 mm) bands, from the sum of the 2D PSD over the modes whose wavelength 1/q lies in the band.
+
+Fields: `*_corte_mm` (c), `*_frac_area` (area fraction above c), `*_rms_micro`, `*_rms_macro`. The 0.05 mm limit coincides with the S-filter of SF, so the micro RMS is slightly attenuated at its short end.
+
 ## 4. Outputs
 
 Each LAZ file gets its own folder. At the end of the batch, the script merges all summaries into one table with one row per MP. Raw data are never modified.
@@ -227,6 +263,8 @@ results/
       espectro_por_perfil.csv
       psd_media.csv
       psd_radial.csv            from v3.3.0
+      TOP_psd_radial.csv        from v3.6.0
+      TOP20_psd_radial.csv      from v3.6.0
       ondaletas_perfil.csv      from v3.2.0
       ondaletas_2d.csv          from v3.2.0
       previa.npz
@@ -247,6 +285,7 @@ results/
 | `espectro_por_perfil.csv` | Level of each band (column) for each profile (row) | Spectrum scatter; uncertainty |
 | `psd_media.csv` | Mean PSD along the driving direction: frequency (mm⁻¹), wavelength (mm) and PSD (mm³) | Visual check of the Hurst fit; log-log chart |
 | `psd_radial.csv` | Radial 2D PSD of SF: spatial frequency q (mm⁻¹), wavelength (mm), PSD₂D (mm⁴) and number of modes per bin (v3.3.0) | 2D Hurst check; log-log chart |
+| `TOP_psd_radial.csv`, `TOP20_psd_radial.csv` | Radial 2D PSD of the surface top z_top (cut at 0.5·Sq and at Smr = 20 %), same columns as `psd_radial.csv` (v3.6.0) | Where the energy of the contact zone lies |
 | `ondaletas_perfil.csv`, `ondaletas_2d.csv` | Wavelet energy per octave: profile (µm rms, dB) and 2D directional energies on SL5 (v3.2.0) | Micro/macro shares; anisotropy |
 | `previa.npz` | Height map reduced 8× on each axis (about 490 × 2,900 cells, float16) and its spacing in mm | Light 2D/3D visualisation |
 | `visualizacao.npz` | Abbott curves, height histograms, example profiles and segments for the viewer | Viewer only; does not change the parameters |
@@ -274,6 +313,9 @@ Heights and volumes are in mm (volumes in mm³/mm², which equals mm; multiply b
 | | `Ssk_trim05`, `Ssk_trim2`, `Ssk_bowley` | Skewness without 0.5 % / 2 % of each tail and Bowley quartile skewness (v3.5.0) |
 | | `g3D_pct`, `g3D_desvio`, `g3D_n_trechos` (SF and SL5 only) | 3D g-factor (%): mean and std over the 100 mm patches, and their number (v3.3.0) |
 | | `MICRO_status` | Text marking the microtexture as provisional |
+| Features (`SL5_`, `MICRO_`) | `Spd`, `Spc`; SL5 also `S5p`, `S5v`, `S10z`, `Spd_w01`, `Spd_w10`, `Spc_w01`, `Spc_w10` | Peak density (1/mm²), mean peak curvature (1/mm), five-point peak height and pit depth, ten-point height (mm); variants with pruning at 1 % and 10 % of Sz (v3.6.0) |
+| | `feat_poda_mm`, `feat_n_picos`, `feat_n_vales` | Pruning threshold (mm), number of significant peaks and pits (v3.6.0) |
+| Top PSD (`TOP_`, `TOP20_`) | `corte_mm`, `frac_area`, `rms_micro`, `rms_macro` | Cut height (mm), area fraction above it, RMS of z_top in 0.05–0.5 and 0.5–5 mm (mm) (v3.6.0) |
 | Hurst and fractal (suffix `_micro` or `_macro`) | `H`, `D_perfil`, `D_superficie`, `H_beta`, `H_R2`, `H_faixa_mm`, `H_aviso`, `H_n_linhas`, `H_segmento_mm`, `H_micro_status` | Hurst exponent, profile and surface fractal dimension, PSD exponent, fit quality, range used and a warning if H falls outside (0, 1) |
 | 2D Hurst (suffix `_micro` or `_macro`) | `H2D`, `D2D_superficie`, `H2D_beta`, `H2D_R2`, `H2D_aviso`; `R_n_blocos`, `R_bloco_mm` | 2D Hurst exponent, surface fractal dimension, PSD₂D exponent, fit quality; number and size of the tiles (v3.3.0) |
 | Wavelets | `W_rms_micro_um`, `W_rms_macro_um`, `W_fracao_micro`, `W2_anisotropia_micro`, `W2_anisotropia_macro` | Micro and macro wavelet energy (µm rms), micro share, 2D anisotropy (v3.2.0) |
@@ -284,6 +326,7 @@ Heights and volumes are in mm (volumes in mm³/mm², which equals mm; multiply b
 - **MPD** is the number to compare with other devices and with the sand patch (ETD = 1.1 · MPD if needed). The MPD of a site is the mean of its MPs, reported with the standard deviation and the number of segments.
 - **The spectrum** shows at which wavelengths the texture energy lies. It is the basis for tyre/road noise studies.
 - **Negative Ssk** means a surface dominated by voids (negative texture, typical of SMA). Positive Ssk means a surface dominated by peaks. When Ssk and the trimmed or Bowley skewness disagree in sign, a small fraction of extreme points decides the Ssk, not the bulk of the surface.
+- **Spd and S5p** go in opposite directions: open textures have few, high significant peaks; fine textures many, low ones (Spearman −0.79 on the 80 scans). Read Spc together with the validation note in 3.10.
 - **SF** describes the whole texture, **SL5** isolates the scale of fine aggregate and **MICRO** describes aggregate harshness, still as a provisional value.
 
 ### 4.4 Parameter equations
@@ -428,11 +471,29 @@ S_{sk,\text{trim}\,t} = \frac{1}{\sigma_t^3}\,\frac{1}{N_t}\sum_{Q_t \le z_i \le
 z_{\text{mid}} = \frac{z_{\max} + z_{\min}}{2}, \qquad g = Mr \;\text{ such that }\; c(Mr) = z_{\text{mid}}, \qquad g_{3D} = \frac{1}{N}\sum_{j=1}^{N} g_j
 ```
 
+**Feature parameters (v3.6.0).** With P the set of significant peaks (dynamic ≥ 0.05·Sz), A the evaluation area and z̄ the mean height:
+
+```math
+S_{pd} = \frac{|P|}{A}, \qquad S_{pc} = -\frac{1}{2\,|P|}\sum_{k \in P}\left(\frac{\partial^2 z}{\partial x^2} + \frac{\partial^2 z}{\partial y^2}\right)_k, \qquad S_{10z} = S_{5p} + S_{5v}
+```
+
+```math
+S_{5p} = \frac{1}{5}\sum_{k=1}^{5} (z_{p,k} - \bar{z}), \qquad S_{5v} = \frac{1}{5}\sum_{k=1}^{5} (\bar{z} - z_{v,k})
+```
+
+with z_p,k the five highest significant peaks and z_v,k the five deepest significant pits.
+
+**Top-of-surface PSD (v3.6.0).** With c the cut height and P₂D the radial 2D PSD of z_top on a tile of side L:
+
+```math
+z_{\text{top}} = \max(z - \bar{z} - c,\, 0), \qquad \text{RMS}_{[\lambda_1, \lambda_2)} = \sqrt{\sum_{\lambda_1 \le 1/q < \lambda_2} P_{2D}(q)\,\Delta q^2}, \qquad \Delta q = 1/L
+```
+
 ## 5. How to run
 
 The script is a single Python file. It runs headless and without a GPU.
 
-**Requirements:** Python 3.11 or later and about 4 GB of RAM per file processed in parallel. On the shared server use `pipeline/servidor.sh` (own venv, CPU/RAM/disk limits, pause and resume); see `pipeline/README.md`.
+**Requirements:** Python 3.11 or later and about 4 GB of RAM per file processed in parallel. From v3.6.0 the pipeline also needs `numba` (in `pipeline/requirements.txt`) for the Wolf pruning; with 4 processes the 80 scans take about 80 min (about 4 min and 2.7 GB per file). On the shared server use `pipeline/servidor.sh` (own venv, CPU/RAM/disk limits, pause and resume); see `pipeline/README.md`.
 
 ```bash
 pip install -r pipeline/requirements.txt
@@ -478,3 +539,5 @@ The normative settings (strip width, filters, bands) live in the `CFG` dictionar
 | IEC 61260-1 | Octave-band filters | One-third-octave band edges |
 | DIN ISO 10844:2024-11 | Test tracks for tyre/road noise | g-factor and skewness (5.3.2, Annex B); 3D g-factor by analogy |
 | ISO 21920-2, ISO 13565-1 | — | Not applied |
+
+**Literature (v3.6.0):** Kogbara, Masad, Woodward, Millar (2018), Construction and Building Materials 166, 227–240 (Spd as friction predictor); Kováč, Brna, Decký (2021), Coatings 11(10), 1180 (Spc and PTV); Sun, Luo, Rong, Yang (2025), Materials 18(15), 3643 (PSD of the surface top); Mao et al. (2025), Lubricants 13(7), 288.

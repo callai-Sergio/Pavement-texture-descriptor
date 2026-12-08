@@ -2,19 +2,12 @@
 
 ## [Unreleased]
 
-### Added
-- `tools/exportar_superficies.py`: exports from a results folder one JSON (`texturelab-superficies` v1, ~5 MB for 16 surfaces) with the SL5 surface of one measurement per pavement (MPD closest to the median), the native profile, the chain-A profiles, the Abbott curves and histograms, and the official parameters. It is the only contact point with the standalone visual simulator, which no longer reads TextureLab result folders. Format in `docs/FORMATO_SUPERFICIES.md`; tests in `pipeline/tests/test_exportar_superficies.py`.
-
-### Fixed
-- `tools/baixar_resultados.ps1` looks for the `.tlproj` packages in `/data/callai/workspace/tyron/dados` (default `-PastaRemota`). Since the move of the working data to `dados/` the batch writes the packages there, so the old default no longer found new projects.
-
 ### Documentation
-- `MANUAL.md` rewritten for the v3.5 workflow (compute on the server, view on the PC): views and tabs of the viewer, parameter groups, how to read Ssk next to the robust skewness, export and troubleshooting. The old text described the v2.x app (`app_legacy.py`).
+- Manual, README, pipeline README and white paper EN/PT updated to 3.6.0: new sections 3.10 (feature parameters, Wolf pruning by peak dynamics) and 3.11 (PSD of the surface top), output files, summary fields, equations, literature; run time and memory of the 3.6.0 batch (about 4 min and 2.7 GB per file, 80 scans in 79 min).
+- Roadmap: `Resultados_v3.6` done (all v3.5 columns identical); the simulator quantities (contact area, retained water, drainage) moved out of TextureLab, since the simulator is a separate project.
 
 ### Changed
-- Working-folder layout on the server: LAZ and results live in `dados/` (`servidor.sh` defaults, help text of the viewer and `pipeline/README.md` updated); the repository checkout is `texturelab/`.
-- Old dated changelogs moved to `docs/historico/`, together with the 2026-11-10 summary of next steps (all done).
-- Calculation core unchanged (3.5.0): no recomputation needed.
+- `servidor.sh` default output folder and the viewer's help text point to `Resultados_v3.6`.
 
 ## [3.6.0] - 2026-12-07
 
@@ -28,6 +21,22 @@
 ### Changed
 - Calculation core 3.6.0: all existing columns are computed by unchanged code and written before the new ones (checked on a synthetic 22 M-point scan: 175 of 175 old values identical). Results need recomputing (`Resultados_v3.6`).
 - New dependency of the pipeline venv: `numba` (only for the pruning; run `./servidor.sh instalar` after `git pull`). About +30 s per 22 M points; `BYTES_PER_POINT` raised to 40 for the worker estimate.
+
+## Tools and documentation (core 3.5.0) - 2026-12-07
+
+### Added
+- `tools/exportar_superficies.py`: exports from a results folder one JSON (`texturelab-superficies` v1, ~5 MB for 16 surfaces) with the SL5 surface of one measurement per pavement (MPD closest to the median), the native profile, the chain-A profiles, the Abbott curves and histograms, and the official parameters. It is the only contact point with the standalone visual simulator, which no longer reads TextureLab result folders. Format in `docs/FORMATO_SUPERFICIES.md`; tests in `pipeline/tests/test_exportar_superficies.py`.
+
+### Fixed
+- `tools/baixar_resultados.ps1` looks for the `.tlproj` packages in `/data/callai/workspace/tyron/dados` (default `-PastaRemota`). Since the move of the working data to `dados/` the batch writes the packages there, so the old default no longer found new projects.
+
+### Documentation
+- `MANUAL.md` rewritten for the v3.5 workflow (compute on the server, view on the PC): views and tabs of the viewer, parameter groups, how to read Ssk next to the robust skewness, export and troubleshooting. The old text described the v2.x app (`app_legacy.py`).
+
+### Changed
+- Working-folder layout on the server: LAZ and results live in `dados/` (`servidor.sh` defaults, help text of the viewer and `pipeline/README.md` updated); the repository checkout is `texturelab/`.
+- Old dated changelogs moved to `docs/historico/`, together with the 2026-11-10 summary of next steps (all done).
+- Calculation core unchanged (3.5.0): no recomputation needed.
 
 ## [3.5.0] - 2026-11-10
 
