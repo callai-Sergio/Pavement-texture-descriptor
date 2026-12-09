@@ -1,4 +1,4 @@
-# TextureLab Batch (v3.7.0)
+# TextureLab Batch (v3.7.1)
 
 Cálculo em lote, sem interface, dos descritores de textura de pavimento a partir de
 varreduras 3dT (LAZ). Núcleo conferido contra as normas ISO 13473-1:2019, 13473-4:2024,
@@ -25,7 +25,7 @@ os números não mudam por atualização de biblioteca feita para outra coisa. P
 ### Calcular, com uso do servidor controlado
 
 ```bash
-./servidor.sh iniciar /data/callai/workspace/tyron/dados/LAZ /data/callai/workspace/tyron/dados/Resultados_v3.7
+./servidor.sh iniciar /data/callai/workspace/tyron/dados/LAZ /data/callai/workspace/tyron/dados/Resultados_v3.7.1
 ./servidor.sh status            # n/total, RAM e CPU em uso, estimativa de término, erros
 ./servidor.sh pausar            # congela (libera CPU); ./servidor.sh continuar retoma
 ./servidor.sh parar             # interrompe; iniciar de novo pula o que já terminou
