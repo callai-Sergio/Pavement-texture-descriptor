@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- `tools/validar_features.py`: cuts a central square of the SL5 surface of chosen scans, writes it as ISO 25178-71 SDF (opens in MountainsMap) and computes Spd/Spc/S5p/S10z on the same crop, plus Spc with a wider S-filter (0.1, 0.25 mm), on 2×2 and 4×4 block means and from a 5×5 quadratic fit. For checking Spd and Spc against a reference implementation.
+
 ### Documentation
 - Manual, README, pipeline README and white paper EN/PT updated to 3.6.0: new sections 3.10 (feature parameters, Wolf pruning by peak dynamics) and 3.11 (PSD of the surface top), output files, summary fields, equations, literature; run time and memory of the 3.6.0 batch (about 4 min and 2.7 GB per file, 80 scans in 79 min).
 - Roadmap: `Resultados_v3.6` done (all v3.5 columns identical); the simulator quantities (contact area, retained water, drainage) moved out of TextureLab, since the simulator is a separate project.
